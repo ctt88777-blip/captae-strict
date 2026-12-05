@@ -364,6 +364,7 @@
   "抖音网页这次没给出视频信息，重新打开再试一次": "The Douyin page didn't give the video info this time. Opening it again",
   "重新打开 Captae 装更新：先停下，新版打开后接着下": "Paused to relaunch Captae for the update. It continues once the new version opens",
   "下到的清晰度不对：要的是 {want}p，实际是 {got}p。严格画质开着，没有按低清晰度交付": "Wrong quality downloaded: you asked for {want}p but got {got}p. Strict quality is on, so the lower-quality file was not kept",
+  "下到的清晰度超过上限：最高只能 {cap}p，实际是 {got}p。没有按超过上限的清晰度交付": "Downloaded quality exceeds the limit: at most {cap}p allowed, got {got}p. The over-limit file was not kept",
   "{n} 秒后自动重试": "Retrying automatically in {n} seconds",
   "设置里指定了 {name} 的路径，不自动更新": "You set the {name} path in Settings, so it won't update automatically",
   "安装包自带的 {version} 更新，改用自带的": "The bundled {version} is newer, switching to it",

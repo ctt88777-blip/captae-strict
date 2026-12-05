@@ -135,6 +135,8 @@ export type Settings = {
   language?: string;
   /** 严格画质：只下所选清晰度，拿不到就报错，绝不降级。默认开 */
   strictQuality?: boolean;
+  /** 最高清晰度：所有下载不超过这一档（"2160p" = 4K）。空 = 不限。默认 2160p */
+  maxQuality?: string;
 };
 
 /** 浏览器插件发现的资源 */

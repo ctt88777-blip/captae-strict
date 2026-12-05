@@ -364,6 +364,7 @@
   "抖音网页这次没给出视频信息，重新打开再试一次": "La page Douyin n’a pas fourni les infos de la vidéo cette fois. Nouvelle ouverture",
   "重新打开 Captae 装更新：先停下，新版打开后接着下": "Mis en pause pour relancer Captae et le mettre à jour. Le téléchargement reprendra à l’ouverture de la nouvelle version",
   "下到的清晰度不对：要的是 {want}p，实际是 {got}p。严格画质开着，没有按低清晰度交付": "Mauvaise qualité : vous avez demandé {want}p mais obtenu {got}p. La qualité stricte est activée, le fichier de moindre qualité n'a donc pas été conservé",
+  "下到的清晰度超过上限：最高只能 {cap}p，实际是 {got}p。没有按超过上限的清晰度交付": "La qualité téléchargée dépasse la limite : {cap}p maximum, mais obtenu {got}p. Le fichier au-dessus de la limite n'a pas été conservé",
   "{n} 秒后自动重试": "Nouvelle tentative automatique dans {n} secondes",
   "设置里指定了 {name} 的路径，不自动更新": "Vous avez défini le chemin de {name} dans les réglages, il ne se mettra donc pas à jour automatiquement",
   "安装包自带的 {version} 更新，改用自带的": "La version incluse {version} est plus récente, bascule vers celle-ci",

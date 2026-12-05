@@ -38,7 +38,7 @@ fn count(calls: &Path) -> (usize, usize) {
 }
 
 async fn probe_then_add(core: &Core, url: &str, out: &Path) -> Job {
-    let p = probe::probe(&core.toolbox(), &core.http(), url, &BTreeMap::new(), core.settings().strict_quality).await.unwrap();
+    let p = probe::probe(&core.toolbox(), &core.http(), url, &BTreeMap::new(), core.settings().strict_quality, core.settings().max_quality_px()).await.unwrap();
     assert_eq!(p.title.as_deref(), Some("Big Buck Bunny"));
     let j = core.add(AddRequest { url: url.into(), origin: Some("ui".into()), output_dir: Some(out.to_path_buf()), ..Default::default() }).unwrap();
     tokio::time::timeout(Duration::from_secs(30), core.wait(j.id)).await.expect("30 秒内下完").unwrap()
@@ -74,16 +74,16 @@ async fn phone_reads_once_desktop_unchanged() {
     let note = |_: String| {};
     let headers = BTreeMap::new();
     for _ in 0..2 {
-        let r = ProbeReq { url: "https://www.youtube.com/watch?v=probeOnce001", headers: &headers, item: None, record_live: false, note: &note, auth: Some(&auth), extra: vec![], strict: false };
+        let r = ProbeReq { url: "https://www.youtube.com/watch?v=probeOnce001", headers: &headers, item: None, record_live: false, note: &note, auth: Some(&auth), extra: vec![], strict: false, max_quality: None };
         probe_url(&core.toolbox(), &core.http(), &r).await.unwrap();
     }
     assert_eq!(count(&calls).0, 3, "带登录状态的每次都去读");
     // 额外参数（YouTube 换客户端重读）也不用缓存
-    let r = ProbeReq { url: "https://www.youtube.com/watch?v=probeOnce001", headers: &headers, item: None, record_live: false, note: &note, auth: None, extra: vec!["--extractor-args".into(), "youtube:player_client=tv".into()], strict: false };
+    let r = ProbeReq { url: "https://www.youtube.com/watch?v=probeOnce001", headers: &headers, item: None, record_live: false, note: &note, auth: None, extra: vec!["--extractor-args".into(), "youtube:player_client=tv".into()], strict: false, max_quality: None };
     probe_url(&core.toolbox(), &core.http(), &r).await.unwrap();
     assert_eq!(count(&calls).0, 4);
     // 同一条链接选了别的条目（多视频帖子）是另一份
-    let r = ProbeReq { url: "https://www.youtube.com/watch?v=probeOnce001", headers: &headers, item: Some(2), record_live: false, note: &note, auth: None, extra: vec![], strict: false };
+    let r = ProbeReq { url: "https://www.youtube.com/watch?v=probeOnce001", headers: &headers, item: Some(2), record_live: false, note: &note, auth: None, extra: vec![], strict: false, max_quality: None };
     probe_url(&core.toolbox(), &core.http(), &r).await.unwrap();
     assert_eq!(count(&calls).0, 5);
 

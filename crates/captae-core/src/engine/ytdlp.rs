@@ -68,13 +68,18 @@ impl Shape {
 }
 
 /// 画质选项 → yt-dlp 格式选择器。清晰度按短边叫：竖屏视频的「1080p」是宽 1080，按宽度选。
-/// `strict`（严格画质）时只选所选的清晰度，不带任何回退：拿不到就让 yt-dlp 报错，绝不降级
-pub fn format_selector(req: &AddRequest, no_watermark: bool, vertical: bool, strict: bool) -> String {
+/// `strict`（严格画质）时只选所选的清晰度，不带任何回退：拿不到就让 yt-dlp 报错，绝不降级。
+/// `max_quality`（最高清晰度）封顶：没选清晰度或选的超过上限时，取不超过上限的最高一档，回退也不超上限
+pub fn format_selector(req: &AddRequest, no_watermark: bool, vertical: bool, strict: bool, max_quality: Option<u32>) -> String {
     let side = if vertical { "width" } else { "height" };
+    let want = req.quality.as_deref().and_then(|q| q.trim_end_matches('p').parse::<u32>().ok());
     let base = if req.audio_only {
         if strict { "ba".to_string() } else { "ba/b".to_string() }
+    } else if let Some(cap) = max_quality.filter(|c| want.is_none_or(|h| h > *c)) {
+        // 封顶模式：不超过上限的最高一档
+        if strict { format!("bv*[{side}<={cap}]+ba") } else { format!("bv*[{side}<={cap}]+ba/b[{side}<={cap}]") }
     } else {
-        match req.quality.as_deref().and_then(|q| q.trim_end_matches('p').parse::<u32>().ok()) {
+        match want {
             Some(h) if strict => format!("bv*[{side}={h}]+ba"),
             Some(h) => format!("bv*[{side}<={h}]+ba/b[{side}<={h}]/bv*+ba/b"),
             None if strict => "bv*+ba".to_string(),
@@ -103,7 +108,7 @@ pub fn temp_dir(out_dir: &Path, url: &str, item: Option<u32>) -> PathBuf {
 /// 构建下载参数（不含 URL）。单独拆出来方便测试。`remux`：MP4 时要不要让 yt-dlp 自己转封装（转不了时改由 Captae 转码）。
 /// `locked`：第一次下载选中的 format_id（重试时照用，临时文件名对得上才能接着下），有它就不用选择器
 #[allow(clippy::too_many_arguments)]
-pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Option<&Path>, use_aria2: Option<(&Path, u32)>, no_watermark: bool, shape: Shape, remux: bool, strict: bool, locked: Option<&str>) -> Vec<String> {
+pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Option<&Path>, use_aria2: Option<(&Path, u32)>, no_watermark: bool, shape: Shape, remux: bool, strict: bool, max_quality: Option<u32>, locked: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "--newline".into(),
         "--progress".into(),
@@ -136,7 +141,7 @@ pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Optio
         "-o".into(),
         "%(title).150B.%(ext)s".into(),
         "-f".into(),
-        locked.map(str::to_string).unwrap_or_else(|| format_selector(req, no_watermark, shape.vertical, strict)),
+        locked.map(str::to_string).unwrap_or_else(|| format_selector(req, no_watermark, shape.vertical, strict, max_quality)),
     ];
     if let Some(f) = ffmpeg {
         a.push("--ffmpeg-location".into());
@@ -213,6 +218,8 @@ pub struct ProbeReq<'a> {
     pub extra: Vec<String>,
     /// 严格画质：读不到时不换低清客户端重试（换了客户端最高只有 1080p，所选清晰度就没了）
     pub strict: bool,
+    /// 最高清晰度（封顶的数字，如 2160）：预览和下载同一个口径，缓存键也带上
+    pub max_quality: Option<u32>,
 }
 
 /// 读取信息的结果。
@@ -443,7 +450,7 @@ fn probe_cache_key(tools: &Toolbox, r: &ProbeReq<'_>) -> Option<String> {
         return None;
     }
     let headers = serde_json::to_string(r.headers).unwrap_or_default();
-    Some(format!("{}\n{:?}\n{}\n{}\n{headers}", crate::detect::canonical(r.url), r.item, r.record_live, r.strict))
+    Some(format!("{}\n{:?}\n{}\n{}\n{:?}\n{headers}", crate::detect::canonical(r.url), r.item, r.record_live, r.strict, r.max_quality))
 }
 
 fn probe_cached(key: &str) -> Option<Probed> {
@@ -1185,9 +1192,12 @@ async fn run_download(ctx: &Ctx, url: &str, info_json: Option<&Path>, out_dir: &
     let aria = if ctx.settings.ytdlp_use_aria2 && !live { ctx.tools.path(Tool::Aria2).ok() } else { None };
     req.threads = req.threads.or(Some(ctx.settings.threads));
     // 第一次选中的格式锁着：重试照用，临时文件名对得上才能接着下；清晰度改了就不用锁定的
-    let locked = snap.locked_format.as_deref().filter(|_| snap.locked_quality == req.quality);
+    // 锁定时选的清晰度超过现在的最高清晰度上限时也不用锁定的（按封顶重新选）
+    let cap = ctx.settings.max_quality_px();
+    let locked_over_cap = snap.locked_quality.as_deref().and_then(|q| q.trim_end_matches('p').parse::<u32>().ok()).is_some_and(|h| cap.is_some_and(|c| h > c));
+    let locked = snap.locked_format.as_deref().filter(|_| snap.locked_quality == req.quality && !locked_over_cap);
     let locked_used = locked.is_some();
-    let mut args = download_args(&req, out_dir, tmp, ffmpeg.as_deref(), aria.as_deref().map(|p| (p, ctx.settings.threads)), no_watermark, shape, remux, ctx.settings.strict_quality, locked);
+    let mut args = download_args(&req, out_dir, tmp, ffmpeg.as_deref(), aria.as_deref().map(|p| (p, ctx.settings.threads)), no_watermark, shape, remux, ctx.settings.strict_quality, cap, locked);
     // 读取信息时 YouTube 换过客户端：信息过期重新解析时也用那一组
     args.extend(snap.probe_args.iter().cloned());
     // 登录状态：临时 cookies 文件只给这一次的 yt-dlp 用，yt-dlp 退出后 `_cookies` 被丢掉时删掉（取消时也一样）
@@ -1429,31 +1439,56 @@ mod tests {
     #[test]
     fn selectors() {
         let mut r = AddRequest::default();
-        assert_eq!(format_selector(&r, false, false, false), "bv*+ba/b");
+        assert_eq!(format_selector(&r, false, false, false, None), "bv*+ba/b");
         r.quality = Some("1080p".into());
-        assert_eq!(format_selector(&r, false, false, false), "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b");
+        assert_eq!(format_selector(&r, false, false, false, None), "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b");
         // 竖屏的「1080p」是宽 1080（清晰度按短边叫）
-        assert_eq!(format_selector(&r, false, true, false), "bv*[width<=1080]+ba/b[width<=1080]/bv*+ba/b");
+        assert_eq!(format_selector(&r, false, true, false, None), "bv*[width<=1080]+ba/b[width<=1080]/bv*+ba/b");
         r.audio_only = true;
-        assert_eq!(format_selector(&r, false, false, false), "ba/b");
-        assert_eq!(format_selector(&r, true, false, false), "ba[format_note!*=watermark]/b[format_note!*=watermark]/ba/b");
+        assert_eq!(format_selector(&r, false, false, false, None), "ba/b");
+        assert_eq!(format_selector(&r, true, false, false, None), "ba[format_note!*=watermark]/b[format_note!*=watermark]/ba/b");
     }
     #[test]
     fn selectors_strict() {
         let mut r = AddRequest::default();
         // 严格画质：只选所选清晰度，没有任何回退
-        assert_eq!(format_selector(&r, false, false, true), "bv*+ba");
+        assert_eq!(format_selector(&r, false, false, true, None), "bv*+ba");
         r.quality = Some("2160p".into());
-        assert_eq!(format_selector(&r, false, false, true), "bv*[height=2160]+ba");
-        assert_eq!(format_selector(&r, false, true, true), "bv*[width=2160]+ba");
+        assert_eq!(format_selector(&r, false, false, true, None), "bv*[height=2160]+ba");
+        assert_eq!(format_selector(&r, false, true, true, None), "bv*[width=2160]+ba");
         r.audio_only = true;
-        assert_eq!(format_selector(&r, false, false, true), "ba");
+        assert_eq!(format_selector(&r, false, false, true, None), "ba");
+    }
+    #[test]
+    fn selectors_capped() {
+        let cap = Some(2160);
+        let mut r = AddRequest::default();
+        // 封顶 + 最清晰：不超过上限的最高一档（严格时无回退，非严格回退也不超上限）
+        assert_eq!(format_selector(&r, false, false, true, cap), "bv*[height<=2160]+ba");
+        assert_eq!(format_selector(&r, false, false, false, cap), "bv*[height<=2160]+ba/b[height<=2160]");
+        // 竖屏封顶按宽度
+        assert_eq!(format_selector(&r, false, true, true, cap), "bv*[width<=2160]+ba");
+        // 指定 ≤ 上限：保持原有行为（严格精确等值）
+        r.quality = Some("1080p".into());
+        assert_eq!(format_selector(&r, false, false, true, cap), "bv*[height=1080]+ba");
+        assert_eq!(format_selector(&r, false, false, false, cap), "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b");
+        // 指定 > 上限：上限赢，按封顶取最高一档
+        r.quality = Some("4320p".into());
+        assert_eq!(format_selector(&r, false, false, true, cap), "bv*[height<=2160]+ba");
+        assert_eq!(format_selector(&r, false, true, true, cap), "bv*[width<=2160]+ba");
+        // 不限（None）+ 最清晰：与原来完全一致
+        r.quality = None;
+        assert_eq!(format_selector(&r, false, false, true, None), "bv*+ba");
+        assert_eq!(format_selector(&r, false, false, false, None), "bv*+ba/b");
+        // 只要声音不受封顶影响
+        r.audio_only = true;
+        assert_eq!(format_selector(&r, false, false, true, cap), "ba");
     }
     #[test]
     fn args_locked_and_retries() {
         let r = AddRequest { quality: Some("1080p".into()), ..Default::default() };
         // 锁定格式优先于选择器：重试照用第一次的 format_id
-        let a = download_args(&r, Path::new("/o"), Path::new("/o/.captae-tmp/x"), None, None, false, Shape::default(), true, true, Some("137+140"));
+        let a = download_args(&r, Path::new("/o"), Path::new("/o/.captae-tmp/x"), None, None, false, Shape::default(), true, true, None, Some("137+140"));
         let at = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
         assert_eq!(at("-f").as_deref(), Some("137+140"));
         // 重试不限次数（切节点不会把次数用完）
@@ -1615,7 +1650,7 @@ mod tests {
         let auth = Auth { cookies: vec![ck], user_agent: Some(crate::login::safari_ua_for("27.2")), impersonate: Some("safari:macos".into()), browser: None, from: "测试".into(), dir: auth_dir.clone() };
         let headers = BTreeMap::new();
         let note = |_: String| {};
-        let pr = ProbeReq { url: "https://www.bilibili.com/video/BV121yjzQEWf", headers: &headers, item: None, record_live: false, note: &note, auth: Some(&auth), extra: vec![], strict: false };
+        let pr = ProbeReq { url: "https://www.bilibili.com/video/BV121yjzQEWf", headers: &headers, item: None, record_live: false, note: &note, auth: Some(&auth), extra: vec![], strict: false, max_quality: None };
         let f = probe_url(&tools, &reqwest::Client::new(), &pr).await.unwrap_err();
         assert!(!f.raw.contains("sess-secret-1") && !f.message.contains("sess-secret-1"), "{f:?}");
         assert!(f.raw.contains("SESSDATA=***"), "{}", f.raw);
@@ -1747,7 +1782,7 @@ mod tests {
         let tmp = temp_dir(Path::new("/o"), "https://archive.org/details/Popeye_forPresident", None);
         assert!(tmp.starts_with("/o/.captae-tmp/") && tmp != Path::new("/o/.captae-tmp"));
         assert_eq!(tmp, temp_dir(Path::new("/o"), "https://archive.org/details/Popeye_forPresident", None), "暂停后继续还是同一个目录");
-        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape::default(), true, false, None);
+        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape::default(), true, false, None, None);
         let at = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
         // 编码未知时按容器排：mp4 先于 ogv
         assert_eq!(at("-S").as_deref(), Some("vcodec:h264,ext:mp4:m4a,res,acodec:m4a"));
@@ -1755,13 +1790,13 @@ mod tests {
         assert_eq!(at("-P").as_deref(), Some("/o"));
         assert!(a.contains(&format!("temp:{}", tmp.display())));
         // 转封装失败以后重下：不让 yt-dlp 转，交给 Captae
-        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape::default(), false, false, None);
+        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape::default(), false, false, None, None);
         assert!(!a.contains(&"--remux-video".to_string()) && !a.contains(&"--merge-output-format".to_string()));
         // 单张图片：不装进 MP4
-        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape { vertical: false, image: true }, true, false, None);
+        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape { vertical: false, image: true }, true, false, None, None);
         assert!(!a.contains(&"-S".to_string()) && !a.contains(&"--remux-video".to_string()));
         // 竖屏：按宽度选
-        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape { vertical: true, image: false }, true, false, None);
+        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape { vertical: true, image: false }, true, false, None, None);
         assert!(a.iter().any(|x| x.contains("[width<=1080]")));
         let info = MediaInfo { width: Some(864), height: Some(1920), ext: Some("mp4".into()), ..Default::default() };
         assert!(Shape::of(Some(&info)).vertical);
@@ -1787,7 +1822,7 @@ mod tests {
     #[test]
     fn args_audio() {
         let r = AddRequest { audio_only: true, format: Some("MP3".into()), ..Default::default() };
-        let a = download_args(&r, Path::new("/o"), Path::new("/o/.captae-tmp/x"), None, None, false, Shape::default(), true, false, None);
+        let a = download_args(&r, Path::new("/o"), Path::new("/o/.captae-tmp/x"), None, None, false, Shape::default(), true, false, None, None);
         assert!(a.windows(2).any(|w| w[0] == "--audio-format" && w[1] == "mp3"));
         assert!(a.contains(&"-x".to_string()));
     }

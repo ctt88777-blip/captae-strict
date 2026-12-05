@@ -189,6 +189,8 @@ pub struct Settings {
     pub language: String,
     /// 严格画质：只下所选的清晰度，拿不到就报错，绝不降级（403 时也不换低清客户端重试）。默认开
     pub strict_quality: bool,
+    /// 最高清晰度：所有下载不超过这一档（"2160p" = 4K），取不超过上限的最高一档。空 = 不限。默认 2160p
+    pub max_quality: String,
 }
 
 impl Default for Settings {
@@ -224,11 +226,17 @@ impl Default for Settings {
             cookies_from_browser: String::new(),
             language: String::new(),
             strict_quality: true,
+            max_quality: "2160p".into(),
         }
     }
 }
 
 impl Settings {
+    /// 最高清晰度的数字（"2160p" → 2160）；空或写错了就是不限
+    pub fn max_quality_px(&self) -> Option<u32> {
+        self.max_quality.trim().trim_end_matches('p').parse::<u32>().ok().filter(|n| *n > 0)
+    }
+
     /// 密钥文件：和 settings.json 同一个目录
     pub fn secrets_path(p: &Path) -> PathBuf {
         p.with_file_name("secrets.json")
@@ -336,6 +344,12 @@ mod tests {
         // 界面发来新的密钥照常收
         let patched: Settings = serde_json::from_value(serde_json::json!({"llmApiKey": "sk-new"})).unwrap();
         assert_eq!(patched.llm_api_key, "sk-new");
+        // 最高清晰度：旧 settings.json 没有这一项时取默认 2160p（4K）；空 = 不限
+        assert_eq!((patched.max_quality.as_str(), patched.max_quality_px()), ("2160p", Some(2160)));
+        let unlimited: Settings = serde_json::from_value(serde_json::json!({"maxQuality": ""})).unwrap();
+        assert_eq!(unlimited.max_quality_px(), None);
+        let capped: Settings = serde_json::from_value(serde_json::json!({"maxQuality": "1080p"})).unwrap();
+        assert_eq!(capped.max_quality_px(), Some(1080));
 
         // 旧版：密钥在 settings.json 里，没有 secrets.json
         let old = dir.path().join("old").join("settings.json");

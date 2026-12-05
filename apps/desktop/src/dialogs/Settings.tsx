@@ -106,6 +106,23 @@ function Body({ s, open }: { s: Settings; open: boolean }) {
             onChange={(e) => setSettings({ strictQuality: e.target.checked })}
           />
         </div>
+        <Row title={t("最高清晰度")} sub={t("所有下载不超过这一档")}>
+          <Select
+            size="sm"
+            aria-label={t("最高清晰度")}
+            className="cp-set-select"
+            value={s.maxQuality ?? "2160p"}
+            onChange={(v) => setSettings({ maxQuality: v })}
+            options={[
+              { value: "", label: t("不限") },
+              { value: "4320p", label: "4320p（8K）" },
+              { value: "2160p", label: "2160p（4K）" },
+              { value: "1440p", label: "1440p（2K）" },
+              { value: "1080p", label: "1080p" },
+              { value: "720p", label: "720p" },
+            ]}
+          />
+        </Row>
         <SaveDir s={s} />
       </div>
 

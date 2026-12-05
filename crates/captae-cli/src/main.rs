@@ -210,7 +210,7 @@ async fn probe(args: &[String]) -> Result<i32> {
     p.ensure()?;
     let (s, tools, http) = local_tools(&p);
     let t0 = Instant::now();
-    let r = captae_core::probe::probe(&tools, &http, &url, &hs, s.strict_quality).await;
+    let r = captae_core::probe::probe(&tools, &http, &url, &hs, s.strict_quality, s.max_quality_px()).await;
     let ms = t0.elapsed().as_millis();
     let info = match r {
         Ok(i) => i,

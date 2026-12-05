@@ -931,7 +931,7 @@ impl Core {
                     let note = move |s: String| {
                         nh.update(|j| j.warn(s));
                     };
-                    let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth).filter(|a| !a.is_empty()), extra: vec![], strict: ctx.settings.strict_quality };
+                    let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth).filter(|a| !a.is_empty()), extra: vec![], strict: ctx.settings.strict_quality, max_quality: ctx.settings.max_quality_px() };
                     let mut res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                     // YouTube 要登录 / 要验证（年龄限制、会员、确认不是机器人）：有现成的登录状态就当场带上再读一次，不用用户再点
                     if let Err(f) = &res {
@@ -943,7 +943,7 @@ impl Core {
                                 h.update(|j| j.warn(tr!("{reason}，带上登录状态再读一次", reason = msg)));
                                 self.note_auth(&h, &a, &job);
                                 ctx.auth = a;
-                                let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth), extra: vec![], strict: ctx.settings.strict_quality };
+                                let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth), extra: vec![], strict: ctx.settings.strict_quality, max_quality: ctx.settings.max_quality_px() };
                                 res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                             }
                         }
@@ -954,7 +954,7 @@ impl Core {
                         if let Some(hint) = login::browser_failure_hint(&format!("{}\n{}", f.raw, f.message), &b) {
                             h.update(|j| j.warn(tr!("{reason}。这次先不带它的登录状态再读一次", reason = hint)));
                             ctx.auth = login::Auth::default();
-                            let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: None, extra: vec![], strict: ctx.settings.strict_quality };
+                            let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: None, extra: vec![], strict: ctx.settings.strict_quality, max_quality: ctx.settings.max_quality_px() };
                             res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                         }
                     }
@@ -1147,7 +1147,7 @@ impl Core {
                     let note = move |s: String| {
                         nh.update(|j| j.warn(s));
                     };
-                    let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: false, note: &note, auth: None, extra: vec![], strict: ctx.settings.strict_quality };
+                    let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: false, note: &note, auth: None, extra: vec![], strict: ctx.settings.strict_quality, max_quality: ctx.settings.max_quality_px() };
                     if let ytdlp::Probed::Video { info, mut raw, .. } = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await? {
                         ytdlp::prepare_info(&mut raw);
                         tokio::fs::write(&info_json, serde_json::to_vec(&raw).unwrap_or_default()).await?;
@@ -1166,7 +1166,7 @@ impl Core {
                         let note = move |s: String| {
                             nh.update(|j| j.warn(s));
                         };
-                        let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth).filter(|a| !a.is_empty()), extra: ytdlp::alt_clients(), strict: ctx.settings.strict_quality };
+                        let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth).filter(|a| !a.is_empty()), extra: ytdlp::alt_clients(), strict: ctx.settings.strict_quality, max_quality: ctx.settings.max_quality_px() };
                         let ytdlp::Probed::Video { info, mut raw, extra, .. } = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await? else {
                             return Err(e);
                         };
@@ -1267,13 +1267,27 @@ impl Core {
                 let _ = tokio::fs::remove_file(&path).await;
                 return Err(f.into());
             }
-            // 严格画质：下到的清晰度（按短边算，和选的时候同一个口径）必须和选的一样，不一样就不交付
-            if self.settings.read().unwrap().strict_quality && !snap.req.audio_only && p.kind == "video" {
-                if let (Some(want), Some(w), Some(h)) = (snap.req.quality.as_deref().and_then(|q| q.trim_end_matches('p').parse::<u32>().ok()), p.width, p.height) {
+            // 清晰度校验（按短边算，和选的时候同一个口径）：严格画质且选了具体清晰度（没超上限）时必须和选的一样；
+            // 封顶模式（没选清晰度或选的超过上限）时不许超过上限。不对就不交付
+            if !snap.req.audio_only && p.kind == "video" {
+                let (strict, cap) = {
+                    let s = self.settings.read().unwrap();
+                    (s.strict_quality, s.max_quality_px())
+                };
+                let want = snap.req.quality.as_deref().and_then(|q| q.trim_end_matches('p').parse::<u32>().ok());
+                if let (Some(w), Some(h)) = (p.width, p.height) {
                     let got = w.min(h);
-                    if got != want {
-                        let _ = tokio::fs::remove_file(&path).await;
-                        return Err(crate::errors::Failure::new(crate::errors::ErrorCode::Unavailable, tr!("下到的清晰度不对：要的是 {want}p，实际是 {got}p。严格画质开着，没有按低清晰度交付", want = want, got = got), format!("strict quality: wanted {want}p, got {w}x{h}")).into());
+                    if strict && want.is_some_and(|want_h| cap.is_none_or(|c| want_h <= c)) {
+                        let want_h = want.unwrap();
+                        if got != want_h {
+                            let _ = tokio::fs::remove_file(&path).await;
+                            return Err(crate::errors::Failure::new(crate::errors::ErrorCode::Unavailable, tr!("下到的清晰度不对：要的是 {want}p，实际是 {got}p。严格画质开着，没有按低清晰度交付", want = want_h, got = got), format!("strict quality: wanted {want_h}p, got {w}x{h}")).into());
+                        }
+                    } else if let Some(cap_h) = cap.filter(|c| want.is_none_or(|want_h| want_h > *c)) {
+                        if got > cap_h {
+                            let _ = tokio::fs::remove_file(&path).await;
+                            return Err(crate::errors::Failure::new(crate::errors::ErrorCode::Unavailable, tr!("下到的清晰度超过上限：最高只能 {cap}p，实际是 {got}p。没有按超过上限的清晰度交付", cap = cap_h, got = got), format!("max quality: cap {cap_h}p, got {w}x{h}")).into());
+                        }
                     }
                 }
             }

@@ -164,5 +164,8 @@
   "有新版本时在后台下载好，下次打开 Captae 就是新版。只连接 GitHub 查版本，不发送任何个人信息": "Downloads new versions in the background, so the next time you open Captae it's up to date. Only contacts GitHub to check the version and sends no personal information",
   "严格画质": "Strict quality",
   "只下你选的清晰度：拿不到就报错，绝不偷偷换成低清晰度。默认开": "Only download the quality you picked: if it isn't available, fail with an error instead of silently switching to a lower quality. On by default",
+  "最高清晰度": "Maximum quality",
+  "所有下载不超过这一档": "No download goes above this quality",
+  "不限": "No limit",
   "用的是你在设置里指定的 {name}，不会自动更新": "Using the {name} you set in Settings; it won't update automatically"
 }
