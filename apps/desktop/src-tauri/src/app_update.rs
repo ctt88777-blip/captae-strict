@@ -1,4 +1,5 @@
 //! Captae 自己的更新（docs/DESIGN.md 第 15 节）。下载引擎 yt-dlp 的更新是另一回事，在核心库的 updater.rs。
+//! 改造版（strict-v1）：本体自更新已在 init() 里彻底短路禁用（官方更新会覆盖掉全部改造），本文件其余逻辑保留但永不触发。
 //!
 //! 用 Tauri 官方的更新插件（tauri-plugin-updater）：查 GitHub Release 上的 latest.json、minisign 验签、按安装方式装。
 //! 这里管的是什么时候查、下好的更新包放哪、什么时候装、界面上怎么说：
@@ -345,59 +346,26 @@ impl AppUpdate {
     }
 }
 
-/// 启动时调：读记录、算装不装得了、记下这次运行的版本，开始定时检查
+/// 启动时调。改造版（strict-v1）：本体自更新彻底禁用——官方更新会把改造版整个覆盖掉，五项改造全丢，
+/// 所以这里直接短路：不登记 AppUpdate 状态、不起定时检查。后果（都是有意的）：
+/// - `app_update_status` 返回 unavailable()（blocked = "unsupported"）：界面不显示更新横幅、
+///   设置里不显示「自动更新 Captae」开关，只说「这个版本的 Captae 不能自动更新」；
+/// - `app_update_check` / `app_update_download` / `app_update_restart` / `on_exit` 都因取不到状态直接返回，
+///   不联网查、不下载、不安装，settings.json 里旧的 appAutoUpdate=true 也没用；
+/// - tauri.conf.json 里已删掉 plugins.updater（无 endpoint、无公钥），就算有代码误调插件也无处可查。
+/// 旧版本已经下载好的官方更新包连同 app-update/ 目录一起删掉，免得占地方、也免得以后被误装。
+/// 下载引擎（yt-dlp / deno / ffmpeg）的更新在核心库 updater.rs / sidecar_update.rs，和这里无关，不受影响。
 pub fn init(app: &AppHandle, data: &Path) {
-    let dir = data.join("app-update");
-    let mut saved: Saved = std::fs::read(dir.join("state.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let cur = current_version(app);
-    // 上次运行的版本比这次旧：刚更新过（界面提示一次「已更新到 x.y.z」）；失败记录、出错记录都清掉
-    let updated_from = saved.last_run.clone().filter(|v| newer(&cur, v));
-    if updated_from.is_some() {
-        saved.fails.clear();
-        saved.error = None;
-        tracing::info!("Captae 已从 {} 更新到 {cur}", updated_from.as_deref().unwrap_or(""));
-    }
-    saved.last_run = Some(cur.clone());
-    // 点「重新打开」装更新之前停下来的任务（核心库 hold_for_update 在 queue.json 里做了记号）：真的更新过了才接着下，
-    // 没装成、或者版本没变就当普通的重新打开，记号去掉、照旧暂停着
+    // 旧版点「重新打开」装更新之前停下来的任务（核心库 hold_for_update 在 queue.json 里做了记号）：
+    // 改造版不会再装更新，记号去掉、任务照旧暂停着，用户自己点继续即可
     if let Some(a) = app.try_state::<crate::App>() {
-        let resumed = a.core.release_held(updated_from.is_some());
-        if !resumed.is_empty() {
-            tracing::info!("Captae 更新：更新前在下载的 {} 个任务接着下", resumed.len());
-        }
+        a.core.release_held(false);
     }
-    // 下好的包已经不比现在的新（装好了，或者用户自己装了新版）：删掉
-    if saved.ready.as_ref().is_some_and(|r| !newer(&r.version, &cur) || !dir.join(&r.file).is_file()) {
-        if let Some(r) = saved.ready.take() {
-            let _ = std::fs::remove_file(dir.join(&r.file));
-        }
+    let dir = data.join("app-update");
+    if dir.is_dir() {
+        let _ = std::fs::remove_dir_all(&dir);
     }
-    // 留下的别的文件（下到一半、旧版本的包）都删掉
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            let keep = name == "state.json" || saved.ready.as_ref().is_some_and(|r| r.file == name);
-            if !keep {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
-    saved.fails.retain(|v, _| newer(v, &cur));
-    let kind = kind();
-    let (blocked, needs_auth) = blocked_reason(app, kind);
-    let state = if saved.ready.is_some() { "ready" } else { "idle" };
-    let latest = saved.ready.as_ref().map(|r| r.version.clone());
-    let me = AppUpdate {
-        dir,
-        data: data.to_path_buf(),
-        busy: AtomicBool::new(false),
-        inner: Mutex::new(Inner { saved: saved.clone(), state, latest, progress: None, blocked, kind, updated_from, needs_auth }),
-    };
-    me.save(&saved);
-    tracing::info!("Captae 更新：安装方式 {kind}，{}", blocked.map(|b| format!("装不了（{b}）")).unwrap_or_else(|| "能自动更新".into()));
-    app.manage(me);
-    let h = app.clone();
-    tauri::async_runtime::spawn(async move { daily(h).await });
+    tracing::info!("Captae 本体自更新：改造版已禁用，不查官方更新");
 }
 
 /// 打开 1 分钟后查一次，之后每 10 分钟看一眼离上次检查满没满 24 小时（电脑睡眠醒来也能赶上）

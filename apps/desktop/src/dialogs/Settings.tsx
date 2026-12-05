@@ -514,7 +514,8 @@ function AboutCaptae({ s }: { s: Settings }) {
   } else if (st.blocked) {
     // 装不了的版本：只说现在是什么版本、为什么不能自动更新，检查和下载交给 Release 页
     sub = blockedText(st.blocked);
-    action = pill(t("去下载页"), () => openRelease(null));
+    // 改造版（strict-v1）：本体自更新已禁用（blocked = "unsupported"），不给官方下载页入口，免得误装官方版覆盖改造
+    if (st.blocked !== "unsupported") action = pill(t("去下载页"), () => openRelease(null));
   } else {
     sub =
       st.error?.step === "check"

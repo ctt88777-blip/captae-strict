@@ -176,7 +176,9 @@ pub struct Settings {
     /// 每天自动检查一次下载引擎（yt-dlp）有没有新版
     pub auto_update: bool,
     /// 自动更新 Captae 本身（桌面端 app_update.rs）：查到新版就在后台下载、验签，下次正常退出时装上。
-    /// 关掉以后照样每天查，只是不自动下载，要用户自己点。和上面 yt-dlp 的 `auto_update` 是两回事
+    /// 关掉以后照样每天查，只是不自动下载，要用户自己点。和上面 yt-dlp 的 `auto_update` 是两回事。
+    /// 改造版（strict-v1）：本体自更新已彻底禁用（app_update.rs 的 init 直接短路、tauri.conf.json 无 updater endpoint），
+    /// 这个开关留着只为兼容旧 settings.json，默认关，开了也不会查官方更新
     pub app_auto_update: bool,
     /// 代理：system 跟随系统 / none 不用代理 / manual 手动指定
     pub proxy_mode: String,
@@ -220,7 +222,7 @@ impl Default for Settings {
             browser: "chrome".into(),
             js_runtime_path: String::new(),
             auto_update: true,
-            app_auto_update: true,
+            app_auto_update: false,
             proxy_mode: "system".into(),
             proxy_url: String::new(),
             cookies_from_browser: String::new(),

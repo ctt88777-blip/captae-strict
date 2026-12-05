@@ -220,9 +220,8 @@ try {
   $t = Bytes-Text $mainExe
   $marks = @([regex]::Matches($t, '__TAURI_BUNDLE_TYPE_VAR_[A-Z]+') | ForEach-Object { $_.Value } | Sort-Object -Unique)
   if ($marks.Count -eq 1 -and $marks[0] -eq '__TAURI_BUNDLE_TYPE_VAR_NSS') { Pass '桌面端记着安装方式 NSIS，更新时找对的包' } else { Fail "桌面端里的安装方式标记是 $($marks -join ' ')，应该是 __TAURI_BUNDLE_TYPE_VAR_NSS（更新会找错包）" }
-  $pub = (Get-Content -Raw -LiteralPath (Join-Path $Root 'apps\desktop\src-tauri\tauri.conf.json') | ConvertFrom-Json).plugins.updater.pubkey
-  if ($pub -and $t.Contains($pub)) { Pass '桌面端里的更新公钥和 tauri.conf.json 一致' } else { Fail '桌面端里没有 tauri.conf.json 里的更新公钥' }
-  if ($t.Contains('https://github.com/sol1560/Captae/releases/latest/download/latest.json')) { Pass '更新地址是 GitHub 上的正式地址' } else { Fail '桌面端里没有正式的更新地址' }
+  # 改造版（strict-v1）：本体自更新已禁用，tauri.conf.json 无 updater 配置；官方更新地址绝不能出现在桌面端里
+  if ($t.Contains('https://github.com/sol1560/Captae/releases/latest/download/latest.json')) { Fail '桌面端里还有官方更新地址（改造版已禁用本体自更新，不该有）' } else { Pass '桌面端里没有官方更新地址（改造版已禁用本体自更新）' }
   $ytv = Join-Path $D 'yt-dlp\version.txt'
   if ((Test-Path -LiteralPath $ytv) -and (Get-Content -Raw -LiteralPath $ytv).Trim() -eq $wantYtdlp) { Pass "自带的 yt-dlp 旁边记着版本 $wantYtdlp（version.txt）" } else { Fail "自带的 yt-dlp 旁边没有 version.txt，或者版本不是 $wantYtdlp" }
 
