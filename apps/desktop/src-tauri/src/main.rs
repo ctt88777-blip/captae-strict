@@ -576,8 +576,9 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        // Captae 自己的更新（app_update.rs）：只在 Rust 里用，页面不直接调插件（没给 updater:* 权限）
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        // Captae 自己的更新（app_update.rs）：改造版已彻底禁用本体自更新（防官方版覆盖改造），
+        // 所以 updater 插件不注册——tauri.conf.json 里也没有 plugins.updater 配置，
+        // 注册了会因读不到 endpoints/pubkey 初始化失败、整个 app 起不来。不要加回来。
         .setup(move |app| {
             let paths = data_paths()?;
             let sidecar = std::env::current_exe().ok().and_then(|p| captae_core::tools::sidecar_dir_of(&p));
