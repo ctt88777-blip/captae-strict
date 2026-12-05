@@ -208,9 +208,9 @@ async fn probe(args: &[String]) -> Result<i32> {
     let json = has(args, "--json");
     let p = paths()?;
     p.ensure()?;
-    let (_, tools, http) = local_tools(&p);
+    let (s, tools, http) = local_tools(&p);
     let t0 = Instant::now();
-    let r = captae_core::probe::probe(&tools, &http, &url, &hs).await;
+    let r = captae_core::probe::probe(&tools, &http, &url, &hs, s.strict_quality).await;
     let ms = t0.elapsed().as_millis();
     let info = match r {
         Ok(i) => i,
@@ -257,7 +257,7 @@ async fn sample(args: &[String], url: String, mb_s: String) -> Result<i32> {
     let json = has(args, "--json");
     let p = paths()?;
     p.ensure()?;
-    let (_, tools, http) = local_tools(&p);
+    let (s, tools, http) = local_tools(&p);
     let dir = arg_val(args, "--out").map(PathBuf::from).unwrap_or_else(|| p.data.join("samples"));
     let o = captae_core::sample::Opts { url: url.clone(), mb: mbs, dir, headers: hs };
     let t0 = Instant::now();
@@ -410,7 +410,7 @@ async fn update(args: &[String]) -> Result<i32> {
     use captae_core::updater::{check, How};
     let p = paths()?;
     p.ensure()?;
-    let (_, tools, http) = local_tools(&p);
+    let (s, tools, http) = local_tools(&p);
     let how = if has(args, "--force") { How::Reinstall } else { How::Manual };
     if !has(args, "--json") {
         eprintln!("{}", tr!("正在检查下载引擎（yt-dlp）的新版…"));

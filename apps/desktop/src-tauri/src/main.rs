@@ -515,6 +515,22 @@ async fn engine_update(st: State<'_, App>, force: Option<bool>) -> R<captae_core
     Ok(check(&c.toolbox(), &c.http(), &c.paths.data, how).await)
 }
 
+/// deno / ffmpeg 的状态：版本、来源、上次检查（sidecar_update.rs）。
+#[tauri::command]
+async fn sidecar_status(st: State<'_, App>) -> R<Value> {
+    let c = &st.core;
+    Ok(captae_core::sidecar_update::status(&c.toolbox(), &c.paths.data).await)
+}
+
+/// deno / ffmpeg「检查更新」：查官方最新版，有就下载、核校验、自检后换上。`which` 是 deno / ffmpeg。
+#[tauri::command]
+async fn sidecar_update(st: State<'_, App>, which: String) -> R<captae_core::updater::Report> {
+    use captae_core::sidecar_update::Which;
+    let c = st.core.clone();
+    let w = if which == "ffmpeg" { Which::Ffmpeg } else { Which::Deno };
+    Ok(captae_core::sidecar_update::check(&c.toolbox(), &c.http(), &c.paths.data, w).await)
+}
+
 /// 现在走的代理：{mode, http, https, noProxy, pac, system, aria2}。
 #[tauri::command]
 async fn proxy_status(st: State<'_, App>) -> R<Value> {
@@ -878,7 +894,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             agent_cmds::mcp_status, agent_cmds::agent_info, agent_cmds::mcp_config_plan, agent_cmds::mcp_config_write,
             agent_cmds::pick_folder, agent_cmds::export_skill, agent_cmds::preset_trial,
             ext_cmds::extension_status, ext_cmds::extension_register, ext_cmds::extension_test,
-            engine_status, engine_update, proxy_status, choose_entries,
+            engine_status, engine_update, sidecar_status, sidecar_update, proxy_status, choose_entries,
             login::login_open, login::login_close, login::login_sites, login::login_logout,
             login::login_bar_state, login::login_done, login::login_cancel,
             task_cmds::task_cancel,

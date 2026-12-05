@@ -362,5 +362,17 @@
   "没找到 {browser} 的登录信息：{browser} 没装，或者装在了 yt-dlp 找不到的地方（Flatpak、Snap 版）": "Anmeldedaten für {browser} nicht gefunden: {browser} ist nicht installiert oder liegt an einem Ort, den yt-dlp nicht findet (Flatpak- oder Snap-Version)",
   "{reason}。这次先不带它的登录状态再读一次": "{reason}. Neuer Versuch, diesmal ohne die Anmeldung aus dem Browser",
   "抖音网页这次没给出视频信息，重新打开再试一次": "Die Douyin-Seite hat diesmal keine Videoinfos geliefert. Sie wird erneut geöffnet",
-  "重新打开 Captae 装更新：先停下，新版打开后接着下": "Pausiert, um Captae für das Update neu zu starten. Geht weiter, sobald die neue Version geöffnet ist"
+  "重新打开 Captae 装更新：先停下，新版打开后接着下": "Pausiert, um Captae für das Update neu zu starten. Geht weiter, sobald die neue Version geöffnet ist",
+  "下到的清晰度不对：要的是 {want}p，实际是 {got}p。严格画质开着，没有按低清晰度交付": "Falsche Qualität heruntergeladen: Gewünscht waren {want}p, erhalten {got}p. Strenge Qualität ist aktiv, die Datei mit geringerer Qualität wurde daher nicht behalten",
+  "{n} 秒后自动重试": "Automatischer neuer Versuch in {n} Sekunden",
+  "设置里指定了 {name} 的路径，不自动更新": "Du hast den {name}-Pfad in den Einstellungen festgelegt, daher keine automatische Aktualisierung",
+  "安装包自带的 {version} 更新，改用自带的": "Die mitgelieferte Version {version} ist neuer, es wird zu ihr gewechselt",
+  "{name} 已从 {from} 更新到 {to}": "{name} wurde von {from} auf {to} aktualisiert",
+  "{name} 已更新到 {version}": "{name} wurde auf {version} aktualisiert",
+  "更新 {name} 到 {latest} 失败，继续用原来的版本：{error}": "Aktualisierung von {name} auf {latest} fehlgeschlagen, die aktuelle Version bleibt: {error}",
+  "{name} 的 SHA256 和官方校验一致（{hash}…）": "{name} stimmt mit der offiziellen SHA256 überein ({hash}…)",
+  "新版自检没通过（{why}）": "Die neue Version hat ihren Selbsttest nicht bestanden ({why})",
+  "版本号对得上": "Version stimmt überein",
+  "之前选的格式已经没有了，没法接着下。请删除这个任务后重新添加": "Das zuvor gewählte Format gibt es nicht mehr, Fortsetzen ist nicht möglich. Lösche diese Aufgabe und füge sie erneut hinzu",
+  "没有你要的清晰度：严格画质开着，拿不到所选清晰度就不下载": "Die gewählte Qualität ist nicht verfügbar: Strenge Qualität ist aktiv, daher wurde nichts heruntergeladen"
 }

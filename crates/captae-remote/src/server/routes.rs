@@ -410,7 +410,7 @@ async fn probe(State(r): St, body: Bytes) -> Response {
     }
     let core = &r.0.core;
     let (tools, http) = (core.toolbox(), core.http());
-    match captae_core::probe::probe(&tools, &http, &url, &Default::default()).await {
+    match captae_core::probe::probe(&tools, &http, &url, &Default::default(), core.settings().strict_quality).await {
         Ok(p) => Json(p).into_response(),
         Err(e) => fail(e),
     }

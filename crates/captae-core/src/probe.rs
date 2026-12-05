@@ -98,31 +98,31 @@ fn remember(url: &str, v: &ProbeInfo) {
     c.insert(url.to_string(), (Instant::now(), v.clone()));
 }
 
-pub async fn probe(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTreeMap<String, String>) -> Result<ProbeInfo> {
-    probe_with(tools, http, url, headers, &Auth::default()).await
+pub async fn probe(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTreeMap<String, String>, strict: bool) -> Result<ProbeInfo> {
+    probe_with(tools, http, url, headers, &Auth::default(), strict).await
 }
 
 /// 插件带着浏览器里的 cookies 来问（`cookies` 是 chrome.cookies.getAll 的结果，`user_agent` 是浏览器的）。
 /// YouTube：先不带，报要登录 / 要验证再带上读一次（和下载时的规矩一样）。临时 cookies 文件放 `dir`，用完就删
-pub async fn probe_ext(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTreeMap<String, String>, cookies: Vec<Cookie>, user_agent: Option<String>, dir: PathBuf) -> Result<ProbeInfo> {
+pub async fn probe_ext(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTreeMap<String, String>, cookies: Vec<Cookie>, user_agent: Option<String>, dir: PathBuf, strict: bool) -> Result<ProbeInfo> {
     if cookies.is_empty() {
-        return probe(tools, http, url, headers).await;
+        return probe(tools, http, url, headers, strict).await;
     }
     let auth = crate::login::extension_auth(cookies, user_agent, tools, dir).await;
     if !crate::login::is_youtube(url) {
-        return probe_with(tools, http, url, headers, &auth).await;
+        return probe_with(tools, http, url, headers, &auth, strict).await;
     }
-    match probe(tools, http, url, headers).await {
-        Err(e) if crate::errors::failure_in(&e).is_some_and(|f| matches!(f.code, ErrorCode::NeedLogin | ErrorCode::NeedVerify)) => probe_with(tools, http, url, headers, &auth).await,
+    match probe(tools, http, url, headers, strict).await {
+        Err(e) if crate::errors::failure_in(&e).is_some_and(|f| matches!(f.code, ErrorCode::NeedLogin | ErrorCode::NeedVerify)) => probe_with(tools, http, url, headers, &auth, strict).await,
         r => r,
     }
 }
 
-async fn probe_with(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTreeMap<String, String>, auth: &Auth) -> Result<ProbeInfo> {
+async fn probe_with(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTreeMap<String, String>, auth: &Auth, strict: bool) -> Result<ProbeInfo> {
     // 跳转包装、B 站语言前缀、Dropbox 分享页、Commons 文件页先理顺（detect::canonical）
     let url = &crate::detect::canonical(url);
     // 带了 cookies 的结果另外缓存（登录以后能看到的清晰度可能更多）
-    let key = if auth.is_empty() { url.to_string() } else { format!("{url}#login") };
+    let key = format!("{url}{}{}", if auth.is_empty() { "" } else { "#login" }, if strict { "#strict" } else { "" });
     if let Some(v) = cached(&key) {
         return Ok(v);
     }
@@ -133,25 +133,25 @@ async fn probe_with(tools: &Toolbox, http: &reqwest::Client, url: &str, headers:
         Kind::File => match file(http, url, headers, &jar).await? {
             Some(v) => v,
             // 地址以 .mp4/.jpg 结尾、打开却是网页（Dropbox 分享页、Commons 文件页）：交给下载引擎读（FIXES 第 9 项）
-            None => page(tools, http, url, headers, auth).await?,
+            None => page(tools, http, url, headers, auth, strict).await?,
         },
-        Kind::Page => page(tools, http, url, headers, auth).await?,
+        Kind::Page => page(tools, http, url, headers, auth, strict).await?,
     };
     remember(&key, &v);
     Ok(v)
 }
 
-async fn page(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTreeMap<String, String>, auth: &Auth) -> Result<ProbeInfo> {
+async fn page(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTreeMap<String, String>, auth: &Auth, strict: bool) -> Result<ProbeInfo> {
     // 读取本身最多 2 分钟，还可能自动重试，这里多留一点
-    tokio::time::timeout(Duration::from_secs(300), ytdlp(tools, http, url, headers, auth))
+    tokio::time::timeout(Duration::from_secs(300), ytdlp(tools, http, url, headers, auth, strict))
         .await
         .map_err(|_| anyhow::Error::new(crate::errors::Failure::new(crate::errors::ErrorCode::Network, tr!("读取视频信息太久了，网络可能不稳定"), format!("probe timed out: {url}"))))?
 }
 
-async fn ytdlp(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTreeMap<String, String>, auth: &Auth) -> Result<ProbeInfo> {
+async fn ytdlp(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTreeMap<String, String>, auth: &Auth, strict: bool) -> Result<ProbeInfo> {
     use crate::engine::ytdlp::{probe_url, ProbeReq, Probed};
     let note = |s: String| tracing::info!("读取 {url}：{s}");
-    let r = ProbeReq { url, headers, item: None, record_live: false, note: &note, auth: (!auth.is_empty()).then_some(auth), extra: vec![] };
+    let r = ProbeReq { url, headers, item: None, record_live: false, note: &note, auth: (!auth.is_empty()).then_some(auth), extra: vec![], strict };
     Ok(match probe_url(tools, http, &r).await? {
         Probed::Video { raw, playlist, .. } => ProbeInfo { playlist, ..from_ytdlp(&raw) },
         Probed::List { title, entries, id } => ProbeInfo { kind: "page".into(), id, title, thumbnail: entries.iter().find_map(|e| e.thumb.clone()), choose: true, entries, ..Default::default() },

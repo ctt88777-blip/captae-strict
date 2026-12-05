@@ -365,6 +365,20 @@ impl Toolbox {
             if let Some(p) = self.bundled_ytdlp() {
                 return Ok(p);
             }
+        } else if matches!(t, Tool::Ffmpeg | Tool::Ffprobe) {
+            // 一键更新装的 ffmpeg（sidecar_update.rs，ffprobe 跟着一起装的）
+            if let Some((_, dir)) = crate::sidecar_update::managed_dir(self.data_dir.as_deref(), crate::sidecar_update::Which::Ffmpeg) {
+                let p = dir.join(exe_name(name));
+                if p.is_file() {
+                    return Ok(p);
+                }
+            }
+            if let Some(dir) = &self.sidecar_dir {
+                let p = dir.join(exe_name(name));
+                if p.exists() {
+                    return Ok(p);
+                }
+            }
         } else if let Some(dir) = &self.sidecar_dir {
             let p = dir.join(exe_name(name));
             if p.exists() {
@@ -389,6 +403,10 @@ impl Toolbox {
         }
         if self.runner.kind() != "desktop" {
             return self.runner.locate(self, Tool::Deno).ok().map(|p| JsRuntime { kind: js_kind(&p), path: p, source: "bundled" });
+        }
+        // 一键更新装的 deno（sidecar_update.rs）：比安装包自带的新才留着，旧了会在检查更新时退回自带的
+        if let Some((_, dir)) = crate::sidecar_update::managed_dir(self.data_dir.as_deref(), crate::sidecar_update::Which::Deno) {
+            return Some(JsRuntime { kind: "deno", path: dir.join(exe_name("deno")), source: "managed" });
         }
         if let Some(dir) = &self.sidecar_dir {
             let p = dir.join(exe_name("deno"));

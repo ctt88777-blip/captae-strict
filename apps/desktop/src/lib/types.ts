@@ -133,6 +133,8 @@ export type Settings = {
   cookiesFromBrowser?: string;
   /** 界面语言：空 = 跟随系统；zh-CN / en / zh-TW / ja / ko / es / fr / de（i18n/index.ts 的 LANGS） */
   language?: string;
+  /** 严格画质：只下所选清晰度，拿不到就报错，绝不降级。默认开 */
+  strictQuality?: boolean;
 };
 
 /** 浏览器插件发现的资源 */
@@ -324,6 +326,24 @@ export type EngineReport = {
   active?: string | null;
   steps: string[];
 };
+
+/** deno / ffmpeg 的版本和更新情况（sidecar_status，见 sidecar_update.rs 的 status） */
+export type SidecarOne = {
+  version?: string | null;
+  /** custom 设置里指定的 / managed 一键更新装的 / bundled 安装包自带的 / system 系统里装的 */
+  source?: string;
+  path?: string | null;
+  active?: string | null;
+  previous?: string | null;
+  latest?: string | null;
+  lastCheck?: number | null;
+  lastResult?: string | null;
+  lastError?: string | null;
+  /** 这个平台能不能一键更新（ffmpeg 只支持 Windows / Linux） */
+  supported?: boolean;
+  checking?: boolean;
+};
+export type SidecarStatus = { deno?: SidecarOne; ffmpeg?: SidecarOne };
 
 /** 现在走的代理（proxy_status，net.rs 的 status） */
 export type ProxyStatus = {

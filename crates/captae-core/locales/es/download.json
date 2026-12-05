@@ -362,5 +362,17 @@
   "没找到 {browser} 的登录信息：{browser} 没装，或者装在了 yt-dlp 找不到的地方（Flatpak、Snap 版）": "No se encontraron los datos de sesión de {browser}: {browser} no está instalado o está instalado donde yt-dlp no lo encuentra (versión Flatpak o Snap)",
   "{reason}。这次先不带它的登录状态再读一次": "{reason}. Volviendo a intentarlo, esta vez sin la sesión de ese navegador",
   "抖音网页这次没给出视频信息，重新打开再试一次": "La página de Douyin no dio la información del video esta vez. Se abrirá de nuevo",
-  "重新打开 Captae 装更新：先停下，新版打开后接着下": "En pausa para reiniciar Captae y actualizarlo. Continuará cuando se abra la nueva versión"
+  "重新打开 Captae 装更新：先停下，新版打开后接着下": "En pausa para reiniciar Captae y actualizarlo. Continuará cuando se abra la nueva versión",
+  "下到的清晰度不对：要的是 {want}p，实际是 {got}p。严格画质开着，没有按低清晰度交付": "Calidad incorrecta: pediste {want}p pero se obtuvo {got}p. La calidad estricta está activada, así que el archivo de menor calidad no se guardó",
+  "{n} 秒后自动重试": "Reintentando automáticamente en {n} segundos",
+  "设置里指定了 {name} 的路径，不自动更新": "Definiste la ruta de {name} en Ajustes, así que no se actualizará automáticamente",
+  "安装包自带的 {version} 更新，改用自带的": "La versión incluida {version} es más nueva; se cambia a ella",
+  "{name} 已从 {from} 更新到 {to}": "{name} se actualizó de {from} a {to}",
+  "{name} 已更新到 {version}": "{name} se actualizó a {version}",
+  "更新 {name} 到 {latest} 失败，继续用原来的版本：{error}": "No se pudo actualizar {name} a {latest}; se mantiene la versión actual: {error}",
+  "{name} 的 SHA256 和官方校验一致（{hash}…）": "{name} coincide con el SHA256 oficial ({hash}…)",
+  "新版自检没通过（{why}）": "La nueva versión no superó su autocomprobación ({why})",
+  "版本号对得上": "la versión coincide",
+  "之前选的格式已经没有了，没法接着下。请删除这个任务后重新添加": "El formato elegido antes ya no existe, así que no se puede continuar. Elimina esta tarea y vuelve a añadirla",
+  "没有你要的清晰度：严格画质开着，拿不到所选清晰度就不下载": "La calidad elegida no está disponible: la calidad estricta está activada, así que no se descargó nada"
 }

@@ -158,7 +158,7 @@ async fn page(tools: &Toolbox, http: &reqwest::Client, o: &Opts, dir: &Path, max
 
 /// 读取信息；播放列表、多视频帖子读第一个。返回 (信息, 读取时额外用过的参数, 一共几个条目)
 async fn probe_first(tools: &Toolbox, http: &reqwest::Client, o: &Opts, note: &(dyn Fn(String) + Send + Sync), extra: Vec<String>) -> Result<(Value, Vec<String>, Option<usize>), Failure> {
-    let pr = ytdlp::ProbeReq { url: &o.url, headers: &o.headers, item: None, record_live: false, note, auth: None, extra: extra.clone() };
+    let pr = ytdlp::ProbeReq { url: &o.url, headers: &o.headers, item: None, record_live: false, note, auth: None, extra: extra.clone(), strict: false };
     Ok(match ytdlp::probe_url(tools, http, &pr).await? {
         ytdlp::Probed::Video { raw, extra, .. } => (raw, extra, None),
         ytdlp::Probed::List { entries, .. } => {
@@ -167,7 +167,7 @@ async fn probe_first(tools: &Toolbox, http: &reqwest::Client, o: &Opts, note: &(
             let e = entries.into_iter().next().ok_or_else(|| Failure::new(ErrorCode::NoMedia, tr!("这个列表里没有视频"), "playlist has no entries"))?;
             note(tr!("这里有 {n} 个视频，只下第一个：{title}", n = n, title = e.title));
             let url = if e.item.is_some() { o.url.clone() } else { e.url.clone() };
-            let pr = ytdlp::ProbeReq { url: &url, headers: &o.headers, item: e.item, record_live: false, note, auth: None, extra };
+            let pr = ytdlp::ProbeReq { url: &url, headers: &o.headers, item: e.item, record_live: false, note, auth: None, extra, strict: false };
             match ytdlp::probe_url(tools, http, &pr).await? {
                 ytdlp::Probed::Video { raw, extra, .. } => (raw, extra, Some(n)),
                 ytdlp::Probed::List { .. } => return Err(Failure::new(ErrorCode::NoMedia, tr!("列表里的第一个还是列表，没有能直接下的视频"), "nested playlist")),
@@ -194,7 +194,7 @@ async fn sample_page(tools: &Toolbox, o: &Opts, dir: &Path, max: u64, raw: &Valu
     let ffmpeg = tools.path(Tool::Ffmpeg).ok();
     let req = AddRequest { url: o.url.clone(), headers: o.headers.clone(), ..Default::default() };
     let tmp = dir.join(".captae-tmp");
-    let mut args = ytdlp::download_args(&req, dir, &tmp, ffmpeg.as_deref(), None, false, shape, true);
+    let mut args = ytdlp::download_args(&req, dir, &tmp, ffmpeg.as_deref(), None, false, shape, true, false, None);
     // 读取时 YouTube 换过客户端：下载时照用
     args.extend(extra.iter().cloned());
     let title = raw.get("title").and_then(Value::as_str).map(str::to_string);

@@ -67,14 +67,17 @@ impl Shape {
     }
 }
 
-/// 画质选项 → yt-dlp 格式选择器。清晰度按短边叫：竖屏视频的「1080p」是宽 1080，按宽度选
-pub fn format_selector(req: &AddRequest, no_watermark: bool, vertical: bool) -> String {
+/// 画质选项 → yt-dlp 格式选择器。清晰度按短边叫：竖屏视频的「1080p」是宽 1080，按宽度选。
+/// `strict`（严格画质）时只选所选的清晰度，不带任何回退：拿不到就让 yt-dlp 报错，绝不降级
+pub fn format_selector(req: &AddRequest, no_watermark: bool, vertical: bool, strict: bool) -> String {
     let side = if vertical { "width" } else { "height" };
     let base = if req.audio_only {
-        "ba/b".to_string()
+        if strict { "ba".to_string() } else { "ba/b".to_string() }
     } else {
         match req.quality.as_deref().and_then(|q| q.trim_end_matches('p').parse::<u32>().ok()) {
+            Some(h) if strict => format!("bv*[{side}={h}]+ba"),
             Some(h) => format!("bv*[{side}<={h}]+ba/b[{side}<={h}]/bv*+ba/b"),
+            None if strict => "bv*+ba".to_string(),
             None => "bv*+ba/b".to_string(),
         }
     };
@@ -97,15 +100,29 @@ pub fn temp_dir(out_dir: &Path, url: &str, item: Option<u32>) -> PathBuf {
     out_dir.join(".captae-tmp").join(&key[..12.min(key.len())])
 }
 
-/// 构建下载参数（不含 URL）。单独拆出来方便测试。`remux`：MP4 时要不要让 yt-dlp 自己转封装（转不了时改由 Captae 转码）
+/// 构建下载参数（不含 URL）。单独拆出来方便测试。`remux`：MP4 时要不要让 yt-dlp 自己转封装（转不了时改由 Captae 转码）。
+/// `locked`：第一次下载选中的 format_id（重试时照用，临时文件名对得上才能接着下），有它就不用选择器
 #[allow(clippy::too_many_arguments)]
-pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Option<&Path>, use_aria2: Option<(&Path, u32)>, no_watermark: bool, shape: Shape, remux: bool) -> Vec<String> {
+pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Option<&Path>, use_aria2: Option<(&Path, u32)>, no_watermark: bool, shape: Shape, remux: bool, strict: bool, locked: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "--newline".into(),
         "--progress".into(),
         "--no-playlist".into(),
         "--no-mtime".into(),
         "-c".into(),
+        // 网络断了、节点换了就一直重试，不设次数上限（yt-dlp 默认 10 次，切几次节点就用完了）。
+        // 404、私密视频这类永久错误 yt-dlp 本身不重试、直接失败，不会被拖成死循环；
+        // 节点死了靠 socket 超时触发重试，不会无限挂着等
+        "--retries".into(),
+        "infinite".into(),
+        "--fragment-retries".into(),
+        "infinite".into(),
+        "--file-access-retries".into(),
+        "infinite".into(),
+        "--extractor-retries".into(),
+        "infinite".into(),
+        "--socket-timeout".into(),
+        "30".into(),
         "--progress-template".into(),
         format!("download:{TAG}P|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(info.format_id)s"),
         "--print".into(),
@@ -119,7 +136,7 @@ pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Optio
         "-o".into(),
         "%(title).150B.%(ext)s".into(),
         "-f".into(),
-        format_selector(req, no_watermark, shape.vertical),
+        locked.map(str::to_string).unwrap_or_else(|| format_selector(req, no_watermark, shape.vertical, strict)),
     ];
     if let Some(f) = ffmpeg {
         a.push("--ffmpeg-location".into());
@@ -165,7 +182,7 @@ pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Optio
             "--downloader".into(),
             "m3u8,dash:native".into(),
             "--downloader-args".into(),
-            format!("aria2c:-x{n} -s{n} -k1M"),
+            format!("aria2c:-x{n} -s{n} -k1M -m 0 --retry-wait=5"),
         ]);
     }
     for (k, v) in &req.headers {
@@ -194,6 +211,8 @@ pub struct ProbeReq<'a> {
     pub auth: Option<&'a Auth>,
     /// 一开始就加上的参数（YouTube 下载时 403，换一组客户端重新读：`youtube:player_client=…`）
     pub extra: Vec<String>,
+    /// 严格画质：读不到时不换低清客户端重试（换了客户端最高只有 1080p，所选清晰度就没了）
+    pub strict: bool,
 }
 
 /// 读取信息的结果。
@@ -315,6 +334,8 @@ async fn run_probe(tools: &Toolbox, url: &str, headers: &BTreeMap<String, String
         None => (vec![], None),
     };
     let mut c = tools.command(Tool::YtDlp).map_err(|e| errors::from_anyhow(&e, url))?;
+    // 节点死了靠 socket 超时退出重试，不无限挂着；总时长由 PROBE_TIMEOUT 兜底
+    c.args(["--socket-timeout", "30", "--extractor-retries", "infinite"]);
     c.arg("-J");
     // B 站多 P：yt-dlp 把分 P 当播放列表，加了 --no-playlist 就只给第 1 P
     if !bilibili_parts(url) {
@@ -422,7 +443,7 @@ fn probe_cache_key(tools: &Toolbox, r: &ProbeReq<'_>) -> Option<String> {
         return None;
     }
     let headers = serde_json::to_string(r.headers).unwrap_or_default();
-    Some(format!("{}\n{:?}\n{}\n{headers}", crate::detect::canonical(r.url), r.item, r.record_live))
+    Some(format!("{}\n{:?}\n{}\n{}\n{headers}", crate::detect::canonical(r.url), r.item, r.record_live, r.strict))
 }
 
 fn probe_cached(key: &str) -> Option<Probed> {
@@ -536,8 +557,9 @@ async fn probe_url_uncached(tools: &Toolbox, http: &reqwest::Client, r: &ProbeRe
                 f = g;
             }
         }
-        // YouTube：「不可用」一类先问 oEmbed 是不是公开视频，公开的换一组客户端再试一次
-        if is_youtube(&start) && !tried_clients && youtube_flaky(&f) {
+        // YouTube：「不可用」一类先问 oEmbed 是不是公开视频，公开的换一组客户端再试一次。
+        // 严格画质时不换：那组客户端最高只有 1080p，换了就拿不到所选清晰度
+        if is_youtube(&start) && !tried_clients && !r.strict && youtube_flaky(&f) {
             tried_clients = true;
             public = youtube_public(http, &start).await;
             if public == Some(true) {
@@ -1162,7 +1184,10 @@ async fn run_download(ctx: &Ctx, url: &str, info_json: Option<&Path>, out_dir: &
     // 录直播不交给 aria2c（它录不了直播；`m3u8:native` 也会被 yt-dlp 改交给 ffmpeg，这里干脆不加）
     let aria = if ctx.settings.ytdlp_use_aria2 && !live { ctx.tools.path(Tool::Aria2).ok() } else { None };
     req.threads = req.threads.or(Some(ctx.settings.threads));
-    let mut args = download_args(&req, out_dir, tmp, ffmpeg.as_deref(), aria.as_deref().map(|p| (p, ctx.settings.threads)), no_watermark, shape, remux);
+    // 第一次选中的格式锁着：重试照用，临时文件名对得上才能接着下；清晰度改了就不用锁定的
+    let locked = snap.locked_format.as_deref().filter(|_| snap.locked_quality == req.quality);
+    let locked_used = locked.is_some();
+    let mut args = download_args(&req, out_dir, tmp, ffmpeg.as_deref(), aria.as_deref().map(|p| (p, ctx.settings.threads)), no_watermark, shape, remux, ctx.settings.strict_quality, locked);
     // 读取信息时 YouTube 换过客户端：信息过期重新解析时也用那一组
     args.extend(snap.probe_args.iter().cloned());
     // 登录状态：临时 cookies 文件只给这一次的 yt-dlp 用，yt-dlp 退出后 `_cookies` 被丢掉时删掉（取消时也一样）
@@ -1201,6 +1226,8 @@ async fn run_download(ctx: &Ctx, url: &str, info_json: Option<&Path>, out_dir: &
 
     // 视频和音频分开下时会有两轮进度，按 format_id 累加
     let mut per_fmt: HashMap<String, (f64, f64)> = HashMap::new();
+    // 实际在下的 format_id（按出现顺序）：记进任务当锁定格式，重试时照用才能接着下
+    let mut fmt_order: Vec<String> = vec![];
     let mut meter = SpeedMeter::default();
     let mut last_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
     let mut file: Option<PathBuf> = None;
@@ -1237,6 +1264,9 @@ async fn run_download(ctx: &Ctx, url: &str, info_json: Option<&Path>, out_dir: &
         let Some(l) = next else { break };
         match parse_line(&l) {
             Line::Progress { status, got, total, fmt } => {
+                if !fmt_order.contains(&fmt) {
+                    fmt_order.push(fmt.clone());
+                }
                 let e = per_fmt.entry(fmt).or_insert((0.0, 0.0));
                 e.0 = got;
                 if let Some(t) = total {
@@ -1293,6 +1323,15 @@ async fn run_download(ctx: &Ctx, url: &str, info_json: Option<&Path>, out_dir: &
     };
     let stderr = ctx.auth.redact(&err_task.await.unwrap_or_default());
     let ok = status.is_some_and(|s| s.success());
+    // 把这次实际选中的格式锁进任务：失败了重试时照用，临时文件名对得上、接着下（录直播不锁，直播回不去了）
+    if !live && !fmt_order.is_empty() {
+        let locked = fmt_order.join("+");
+        let q = req.quality.clone();
+        ctx.h.update(|j| {
+            j.locked_format = Some(locked);
+            j.locked_quality = q;
+        });
+    }
     if live {
         // 收尾成功（停止并保存、直播自己结束）：yt-dlp 已经整理好、放到了保存位置（给出了路径就是放好了）。
         // 它录直播写的是 MPEG-TS；画面和声音分两路（交给 ffmpeg 合在一起）时不会再转成 MP4（YoutubeDL 的 fixup 遇到 requested_formats 就跳过），
@@ -1312,6 +1351,15 @@ async fn run_download(ctx: &Ctx, url: &str, info_json: Option<&Path>, out_dir: &
         return leftover(ctx, tmp, out_dir, why).await;
     }
     if !ok {
+        // 严格画质 / 锁定格式下「没有这个格式」是永久失败：说清楚，不进自动重试，也不静默换格式
+        if stderr.contains("Requested format is not available") {
+            if locked_used {
+                return Err(crate::errors::Failure::new(crate::errors::ErrorCode::Unavailable, tr!("之前选的格式已经没有了，没法接着下。请删除这个任务后重新添加"), stderr).into());
+            }
+            if ctx.settings.strict_quality {
+                return Err(crate::errors::Failure::new(crate::errors::ErrorCode::Unavailable, tr!("没有你要的清晰度：严格画质开着，拿不到所选清晰度就不下载"), stderr).into());
+            }
+        }
         return Err(errors::classify(&stderr, url).into());
     }
     let path = file.ok_or_else(|| anyhow!(tr!("yt-dlp 没有返回文件路径")))?;
@@ -1381,14 +1429,38 @@ mod tests {
     #[test]
     fn selectors() {
         let mut r = AddRequest::default();
-        assert_eq!(format_selector(&r, false, false), "bv*+ba/b");
+        assert_eq!(format_selector(&r, false, false, false), "bv*+ba/b");
         r.quality = Some("1080p".into());
-        assert_eq!(format_selector(&r, false, false), "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b");
+        assert_eq!(format_selector(&r, false, false, false), "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b");
         // 竖屏的「1080p」是宽 1080（清晰度按短边叫）
-        assert_eq!(format_selector(&r, false, true), "bv*[width<=1080]+ba/b[width<=1080]/bv*+ba/b");
+        assert_eq!(format_selector(&r, false, true, false), "bv*[width<=1080]+ba/b[width<=1080]/bv*+ba/b");
         r.audio_only = true;
-        assert_eq!(format_selector(&r, false, false), "ba/b");
-        assert_eq!(format_selector(&r, true, false), "ba[format_note!*=watermark]/b[format_note!*=watermark]/ba/b");
+        assert_eq!(format_selector(&r, false, false, false), "ba/b");
+        assert_eq!(format_selector(&r, true, false, false), "ba[format_note!*=watermark]/b[format_note!*=watermark]/ba/b");
+    }
+    #[test]
+    fn selectors_strict() {
+        let mut r = AddRequest::default();
+        // 严格画质：只选所选清晰度，没有任何回退
+        assert_eq!(format_selector(&r, false, false, true), "bv*+ba");
+        r.quality = Some("2160p".into());
+        assert_eq!(format_selector(&r, false, false, true), "bv*[height=2160]+ba");
+        assert_eq!(format_selector(&r, false, true, true), "bv*[width=2160]+ba");
+        r.audio_only = true;
+        assert_eq!(format_selector(&r, false, false, true), "ba");
+    }
+    #[test]
+    fn args_locked_and_retries() {
+        let r = AddRequest { quality: Some("1080p".into()), ..Default::default() };
+        // 锁定格式优先于选择器：重试照用第一次的 format_id
+        let a = download_args(&r, Path::new("/o"), Path::new("/o/.captae-tmp/x"), None, None, false, Shape::default(), true, true, Some("137+140"));
+        let at = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
+        assert_eq!(at("-f").as_deref(), Some("137+140"));
+        // 重试不限次数（切节点不会把次数用完）
+        for k in ["--retries", "--fragment-retries", "--file-access-retries", "--extractor-retries"] {
+            assert_eq!(at(k).as_deref(), Some("infinite"), "{k}");
+        }
+        assert_eq!(at("--socket-timeout").as_deref(), Some("30"));
     }
     #[test]
     fn youtube_links() {
@@ -1543,7 +1615,7 @@ mod tests {
         let auth = Auth { cookies: vec![ck], user_agent: Some(crate::login::safari_ua_for("27.2")), impersonate: Some("safari:macos".into()), browser: None, from: "测试".into(), dir: auth_dir.clone() };
         let headers = BTreeMap::new();
         let note = |_: String| {};
-        let pr = ProbeReq { url: "https://www.bilibili.com/video/BV121yjzQEWf", headers: &headers, item: None, record_live: false, note: &note, auth: Some(&auth), extra: vec![] };
+        let pr = ProbeReq { url: "https://www.bilibili.com/video/BV121yjzQEWf", headers: &headers, item: None, record_live: false, note: &note, auth: Some(&auth), extra: vec![], strict: false };
         let f = probe_url(&tools, &reqwest::Client::new(), &pr).await.unwrap_err();
         assert!(!f.raw.contains("sess-secret-1") && !f.message.contains("sess-secret-1"), "{f:?}");
         assert!(f.raw.contains("SESSDATA=***"), "{}", f.raw);
@@ -1675,7 +1747,7 @@ mod tests {
         let tmp = temp_dir(Path::new("/o"), "https://archive.org/details/Popeye_forPresident", None);
         assert!(tmp.starts_with("/o/.captae-tmp/") && tmp != Path::new("/o/.captae-tmp"));
         assert_eq!(tmp, temp_dir(Path::new("/o"), "https://archive.org/details/Popeye_forPresident", None), "暂停后继续还是同一个目录");
-        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape::default(), true);
+        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape::default(), true, false, None);
         let at = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
         // 编码未知时按容器排：mp4 先于 ogv
         assert_eq!(at("-S").as_deref(), Some("vcodec:h264,ext:mp4:m4a,res,acodec:m4a"));
@@ -1683,13 +1755,13 @@ mod tests {
         assert_eq!(at("-P").as_deref(), Some("/o"));
         assert!(a.contains(&format!("temp:{}", tmp.display())));
         // 转封装失败以后重下：不让 yt-dlp 转，交给 Captae
-        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape::default(), false);
+        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape::default(), false, false, None);
         assert!(!a.contains(&"--remux-video".to_string()) && !a.contains(&"--merge-output-format".to_string()));
         // 单张图片：不装进 MP4
-        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape { vertical: false, image: true }, true);
+        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape { vertical: false, image: true }, true, false, None);
         assert!(!a.contains(&"-S".to_string()) && !a.contains(&"--remux-video".to_string()));
         // 竖屏：按宽度选
-        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape { vertical: true, image: false }, true);
+        let a = download_args(&r, Path::new("/o"), &tmp, None, None, false, Shape { vertical: true, image: false }, true, false, None);
         assert!(a.iter().any(|x| x.contains("[width<=1080]")));
         let info = MediaInfo { width: Some(864), height: Some(1920), ext: Some("mp4".into()), ..Default::default() };
         assert!(Shape::of(Some(&info)).vertical);
@@ -1715,7 +1787,7 @@ mod tests {
     #[test]
     fn args_audio() {
         let r = AddRequest { audio_only: true, format: Some("MP3".into()), ..Default::default() };
-        let a = download_args(&r, Path::new("/o"), Path::new("/o/.captae-tmp/x"), None, None, false, Shape::default(), true);
+        let a = download_args(&r, Path::new("/o"), Path::new("/o/.captae-tmp/x"), None, None, false, Shape::default(), true, false, None);
         assert!(a.windows(2).any(|w| w[0] == "--audio-format" && w[1] == "mp3"));
         assert!(a.contains(&"-x".to_string()));
     }

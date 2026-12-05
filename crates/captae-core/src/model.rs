@@ -277,9 +277,9 @@ pub struct Job {
     /// 网站要求放慢（rate_limited）时，什么时候自动重试（毫秒时间戳）
     #[serde(rename = "retryAt", skip_serializing_if = "Option::is_none")]
     pub retry_at: Option<i64>,
-    /// 已经自动重试了几次（rate_limited）
+    /// 已经自动重试了几次（网络 / 限流自动重试，不限次数）
     #[serde(skip)]
-    pub auto_retries: u8,
+    pub auto_retries: u32,
     /// 读取信息时额外用过的 yt-dlp 参数（YouTube 换客户端重试成功时），下载时照用
     #[serde(skip)]
     pub probe_args: Vec<String>,
@@ -329,6 +329,13 @@ pub struct Job {
     /// yt-dlp 这个任务自己的中间文件目录（`<保存位置>/.captae-tmp/<…>`）：失败、取消时整个删掉
     #[serde(skip)]
     pub tmp: Option<PathBuf>,
+    /// 第一次下载实际选中的格式（yt-dlp 的 format_id，音视频分开时是「视频+音频」）：重试时照用，
+    /// 临时文件名跟着格式走，对得上已下好的部分才能接着下；重新读取换了格式就对不上了
+    #[serde(rename = "lockedFormat", skip_serializing_if = "Option::is_none")]
+    pub locked_format: Option<String>,
+    /// 锁定格式时选的清晰度：清晰度改了就不再用锁定的格式
+    #[serde(rename = "lockedQuality", skip_serializing_if = "Option::is_none")]
+    pub locked_quality: Option<String>,
     #[serde(skip)]
     pub req: AddRequest,
     #[serde(skip)]

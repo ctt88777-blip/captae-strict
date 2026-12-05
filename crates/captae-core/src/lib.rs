@@ -33,6 +33,7 @@ pub mod queue;
 pub mod recordings;
 pub mod sample;
 pub mod share;
+pub mod sidecar_update;
 // 复刻整站的本机回放服务（axum），只有桌面端用
 #[cfg(feature = "desktop")]
 pub mod site;

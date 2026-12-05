@@ -32,6 +32,8 @@ pub const PARALLEL: usize = 8;
 pub fn parallel(threads: u32) -> usize {
     (threads as usize).clamp(2, 16)
 }
+/// 录直播、只下一小段时每段最多试几次（直播等不了：试完还不行就跳过这一段接着录）。
+/// 点播下载不用这个上限：网络断了就一直重试（见 download_segments）
 pub const MAX_TRIES: u8 = 3;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -489,8 +491,10 @@ async fn download_segments(ctx: &Ctx, media: &Media, dir: &Path, offset: usize, 
                         last_err = e.to_string();
                     }
                 }
-                tries += 1;
-                if tries >= MAX_TRIES {
+                tries = tries.saturating_add(1);
+                // 点播：网络断了、节点换了就一直重试，不设次数上限；只有段本身没了（404/410）或 DRM 才放弃
+                let permanent = last_err.contains("HTTP 404") || last_err.contains("HTTP 410") || last_err.contains("DRM");
+                if permanent {
                     h.update(|j| {
                         j.segs[offset + i] = SegState::Failed;
                         j.tries[offset + i] = tries;
@@ -504,7 +508,8 @@ async fn download_segments(ctx: &Ctx, media: &Media, dir: &Path, offset: usize, 
                     j.tries[offset + i] = tries;
                     j.warn(tr!("网络不稳，第 {index} 段没下好，正在自动重新下载（{reason}）", index = offset + i + 1, reason = last_err));
                 });
-                tokio::time::sleep(std::time::Duration::from_millis(800 * tries as u64)).await;
+                // 越等越久但封顶 30 秒一轮
+                tokio::time::sleep(std::time::Duration::from_millis((800 * (tries as u64).min(38)).min(30_000))).await;
                 h.update(|j| j.segs[offset + i] = SegState::Loading);
             }
         });

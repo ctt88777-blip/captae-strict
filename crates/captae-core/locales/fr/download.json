@@ -362,5 +362,17 @@
   "没找到 {browser} 的登录信息：{browser} 没装，或者装在了 yt-dlp 找不到的地方（Flatpak、Snap 版）": "Données de connexion de {browser} introuvables : {browser} n’est pas installé, ou il est installé à un endroit où yt-dlp ne le trouve pas (version Flatpak ou Snap)",
   "{reason}。这次先不带它的登录状态再读一次": "{reason}. Nouvel essai, cette fois sans la connexion de ce navigateur",
   "抖音网页这次没给出视频信息，重新打开再试一次": "La page Douyin n’a pas fourni les infos de la vidéo cette fois. Nouvelle ouverture",
-  "重新打开 Captae 装更新：先停下，新版打开后接着下": "Mis en pause pour relancer Captae et le mettre à jour. Le téléchargement reprendra à l’ouverture de la nouvelle version"
+  "重新打开 Captae 装更新：先停下，新版打开后接着下": "Mis en pause pour relancer Captae et le mettre à jour. Le téléchargement reprendra à l’ouverture de la nouvelle version",
+  "下到的清晰度不对：要的是 {want}p，实际是 {got}p。严格画质开着，没有按低清晰度交付": "Mauvaise qualité : vous avez demandé {want}p mais obtenu {got}p. La qualité stricte est activée, le fichier de moindre qualité n'a donc pas été conservé",
+  "{n} 秒后自动重试": "Nouvelle tentative automatique dans {n} secondes",
+  "设置里指定了 {name} 的路径，不自动更新": "Vous avez défini le chemin de {name} dans les réglages, il ne se mettra donc pas à jour automatiquement",
+  "安装包自带的 {version} 更新，改用自带的": "La version incluse {version} est plus récente, bascule vers celle-ci",
+  "{name} 已从 {from} 更新到 {to}": "{name} mis à jour de {from} vers {to}",
+  "{name} 已更新到 {version}": "{name} mis à jour vers {version}",
+  "更新 {name} 到 {latest} 失败，继续用原来的版本：{error}": "Échec de la mise à jour de {name} vers {latest}, la version actuelle est conservée : {error}",
+  "{name} 的 SHA256 和官方校验一致（{hash}…）": "{name} correspond au SHA256 officiel ({hash}…)",
+  "新版自检没通过（{why}）": "La nouvelle version a échoué à son autotest ({why})",
+  "版本号对得上": "la version correspond",
+  "之前选的格式已经没有了，没法接着下。请删除这个任务后重新添加": "Le format choisi précédemment n'existe plus, impossible de reprendre. Supprimez cette tâche et ajoutez-la à nouveau",
+  "没有你要的清晰度：严格画质开着，拿不到所选清晰度就不下载": "La qualité choisie n'est pas disponible : la qualité stricte est activée, rien n'a donc été téléchargé"
 }

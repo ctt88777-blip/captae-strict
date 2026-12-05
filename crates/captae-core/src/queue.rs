@@ -374,6 +374,8 @@ impl Core {
             path: None,
             asset_id: None,
             tmp: None,
+            locked_format: None,
+            locked_quality: None,
             req,
             meta: None,
         };
@@ -929,7 +931,7 @@ impl Core {
                     let note = move |s: String| {
                         nh.update(|j| j.warn(s));
                     };
-                    let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth).filter(|a| !a.is_empty()), extra: vec![] };
+                    let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth).filter(|a| !a.is_empty()), extra: vec![], strict: ctx.settings.strict_quality };
                     let mut res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                     // YouTube 要登录 / 要验证（年龄限制、会员、确认不是机器人）：有现成的登录状态就当场带上再读一次，不用用户再点
                     if let Err(f) = &res {
@@ -941,7 +943,7 @@ impl Core {
                                 h.update(|j| j.warn(tr!("{reason}，带上登录状态再读一次", reason = msg)));
                                 self.note_auth(&h, &a, &job);
                                 ctx.auth = a;
-                                let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth), extra: vec![] };
+                                let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth), extra: vec![], strict: ctx.settings.strict_quality };
                                 res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                             }
                         }
@@ -952,7 +954,7 @@ impl Core {
                         if let Some(hint) = login::browser_failure_hint(&format!("{}\n{}", f.raw, f.message), &b) {
                             h.update(|j| j.warn(tr!("{reason}。这次先不带它的登录状态再读一次", reason = hint)));
                             ctx.auth = login::Auth::default();
-                            let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: None, extra: vec![] };
+                            let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: None, extra: vec![], strict: ctx.settings.strict_quality };
                             res = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await;
                         }
                     }
@@ -1145,7 +1147,7 @@ impl Core {
                     let note = move |s: String| {
                         nh.update(|j| j.warn(s));
                     };
-                    let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: false, note: &note, auth: None, extra: vec![] };
+                    let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: false, note: &note, auth: None, extra: vec![], strict: ctx.settings.strict_quality };
                     if let ytdlp::Probed::Video { info, mut raw, .. } = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await? {
                         ytdlp::prepare_info(&mut raw);
                         tokio::fs::write(&info_json, serde_json::to_vec(&raw).unwrap_or_default()).await?;
@@ -1156,14 +1158,15 @@ impl Core {
                 let tmp = ytdlp::temp_dir(&out_dir, &job.url, req.playlist_item);
                 h.update(|j| j.tmp = Some(tmp));
                 match ytdlp::download(&ctx, &job.url, ij, &out_dir, no_watermark).await {
-                    // YouTube 下载时偶发 403：读取阶段有「换一组客户端」，下载阶段也来一次，还不行才说要验证（FIXES 第 17 项）
-                    Err(e) if ytdlp::is_youtube(&job.url) && !h.snapshot().probe_args.iter().any(|a| a.contains("player_client")) && crate::errors::failure_in(&e).is_some_and(|f| f.code == crate::errors::ErrorCode::NeedVerify && f.raw.contains("403")) => {
+                    // YouTube 下载时偶发 403：读取阶段有「换一组客户端」，下载阶段也来一次，还不行才说要验证（FIXES 第 17 项）。
+                    // 严格画质时不换：那组客户端最高只有 1080p，换了就擅自降级了，直接报原来的错
+                    Err(e) if ytdlp::is_youtube(&job.url) && !ctx.settings.strict_quality && !h.snapshot().probe_args.iter().any(|a| a.contains("player_client")) && crate::errors::failure_in(&e).is_some_and(|f| f.code == crate::errors::ErrorCode::NeedVerify && f.raw.contains("403")) => {
                         h.update(|j| j.warn(tr!("YouTube 拒绝了下载（403），换一组客户端（{clients}）重新读取，再下一次", clients = ytdlp::YT_ALT_CLIENTS)));
                         let nh = h.clone();
                         let note = move |s: String| {
                             nh.update(|j| j.warn(s));
                         };
-                        let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth).filter(|a| !a.is_empty()), extra: ytdlp::alt_clients() };
+                        let pr = ytdlp::ProbeReq { url: &job.url, headers: &req.headers, item: req.playlist_item, record_live: req.record_live, note: &note, auth: Some(&ctx.auth).filter(|a| !a.is_empty()), extra: ytdlp::alt_clients(), strict: ctx.settings.strict_quality };
                         let ytdlp::Probed::Video { info, mut raw, extra, .. } = ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await? else {
                             return Err(e);
                         };
@@ -1263,6 +1266,16 @@ impl Core {
             if let Some(f) = preview_after(&snap, p) {
                 let _ = tokio::fs::remove_file(&path).await;
                 return Err(f.into());
+            }
+            // 严格画质：下到的清晰度（按短边算，和选的时候同一个口径）必须和选的一样，不一样就不交付
+            if self.settings.read().unwrap().strict_quality && !snap.req.audio_only && p.kind == "video" {
+                if let (Some(want), Some(w), Some(h)) = (snap.req.quality.as_deref().and_then(|q| q.trim_end_matches('p').parse::<u32>().ok()), p.width, p.height) {
+                    let got = w.min(h);
+                    if got != want {
+                        let _ = tokio::fs::remove_file(&path).await;
+                        return Err(crate::errors::Failure::new(crate::errors::ErrorCode::Unavailable, tr!("下到的清晰度不对：要的是 {want}p，实际是 {got}p。严格画质开着，没有按低清晰度交付", want = want, got = got), format!("strict quality: wanted {want}p, got {w}x{h}")).into());
+                    }
+                }
             }
         }
 
@@ -1669,6 +1682,9 @@ impl Core {
                 let st = saved["state"].as_str().unwrap_or("");
                 self.handle(j.id).update(|j| {
                     j.boost = false;
+                    // 第一次选中的格式锁着：重新打开以后重试照用，对得上已下好的部分才能接着下（旧存档没有这两项就是 None）
+                    j.locked_format = saved["lockedFormat"].as_str().map(str::to_string);
+                    j.locked_quality = saved["lockedQuality"].as_str().map(str::to_string);
                     if let Some(t) = title {
                         j.untitled = saved["untitled"].as_bool().unwrap_or_else(|| t.contains("正在读取"));
                         j.title = t;
@@ -1842,7 +1858,7 @@ fn preview_after(job: &Job, p: &crate::ffmpeg::Probe) -> Option<crate::errors::F
     (got < want * 0.6 && want - got >= 30.0).then(|| ytdlp::preview_failure(&job.url, Some(got), p.kind == "audio", format!("downloaded file is {got:.1}s, the page says {want:.0}s")))
 }
 
-/// 任务失败：记下错误码、一句话和原文；网站要求放慢时安排自动重试（15 分钟、45 分钟后各一次）。
+/// 任务失败：记下错误码、一句话和原文；网络类和限流安排自动重试（不限次数，间隔封顶）。
 pub(crate) fn fail_job(j: &mut Job, mut f: crate::errors::Failure) {
     // 说法里用的网站名字一起交给界面（「登录芒果TV」按钮和上面那句话对得上）；生成说法时没带上的按链接补
     if f.site.is_none() {
@@ -1863,10 +1879,17 @@ pub(crate) fn fail_job(j: &mut Job, mut f: crate::errors::Failure) {
     if matches!(f.code, crate::errors::ErrorCode::NeedLogin | crate::errors::ErrorCode::NeedVerify) {
         j.needs_login = true;
     }
-    if f.code == crate::errors::ErrorCode::RateLimited && j.auto_retries < 2 {
-        let mins = if j.auto_retries == 0 { 15 } else { 45 };
+    // 自动重试不限次数：网络断了、节点换了就接着下（格式锁着、已下的部分还在，不从头来）。
+    // 间隔越等越久但封顶：网络类最长 5 分钟一轮，限流最长 60 分钟一轮。
+    // 永久错误（要登录、视频没了、清晰度不对等）不进自动重试，照常报错等用户处理
+    if f.code == crate::errors::ErrorCode::RateLimited {
+        let mins = (15 * (j.auto_retries as i64 + 1)).min(60);
         j.retry_at = Some(now_ms() + mins * 60_000);
         j.log(tr!("{n} 分钟后自动重试", n = mins));
+    } else if f.code.transient() {
+        let secs = (30i64 << j.auto_retries.min(4)).min(300);
+        j.retry_at = Some(now_ms() + secs * 1000);
+        j.log(tr!("{n} 秒后自动重试", n = secs));
     }
     j.fail = Some(f);
 }
@@ -2013,7 +2036,7 @@ mod tests {
         assert!(usable(&Probe { kind: "audio".into(), has_audio: true, duration: Some(30.0), ..Default::default() }));
         assert_eq!(not_media("x").code, crate::errors::ErrorCode::NoMedia);
         // mgtv-55e8de：网页说 80 分钟，下到的只有 5 分钟
-        let mut j = Job { id: 1, title: "我家那闺女2026".into(), src: String::new(), url: "https://www.mgtv.com/b/899395/24812225.html".into(), plat: None, eng: Engine::YtDlp, fmt: String::new(), dur: String::new(), thumb: None, audio: false, size: 0.0, got: 0.0, speed: 0.0, state: JobState::Run, phase: Phase::Dl, pri: 0, boost: false, err: None, fail: None, choose: false, entries: vec![], playlist: None, retry_at: None, auto_retries: 0, probe_args: vec![], needs_login: false, live: false, rec: None, when: None, untitled: false, probe_at: None, from: None, done_at: None, log: vec![], segs: vec![], tries: vec![], vars: vec![], v_idx: 0, pick_until: None, merge: 0.0, path: None, asset_id: None, tmp: None, req: AddRequest::default(), meta: Some(crate::engine::MediaInfo { duration: Some(4849.0), ..Default::default() }) };
+        let mut j = Job { id: 1, title: "我家那闺女2026".into(), src: String::new(), url: "https://www.mgtv.com/b/899395/24812225.html".into(), plat: None, eng: Engine::YtDlp, fmt: String::new(), dur: String::new(), thumb: None, audio: false, size: 0.0, got: 0.0, speed: 0.0, state: JobState::Run, phase: Phase::Dl, pri: 0, boost: false, err: None, fail: None, choose: false, entries: vec![], playlist: None, retry_at: None, auto_retries: 0, probe_args: vec![], needs_login: false, live: false, rec: None, when: None, untitled: false, probe_at: None, from: None, done_at: None, log: vec![], segs: vec![], tries: vec![], vars: vec![], v_idx: 0, pick_until: None, merge: 0.0, path: None, asset_id: None, tmp: None, locked_format: None, locked_quality: None, req: AddRequest::default(), meta: Some(crate::engine::MediaInfo { duration: Some(4849.0), ..Default::default() }) };
         let got = Probe { kind: "video".into(), width: Some(1280), height: Some(720), duration: Some(300.0), ..Default::default() };
         let f = preview_after(&j, &got).unwrap();
         assert_eq!((f.code, f.message.as_str()), (crate::errors::ErrorCode::NeedLogin, "这是会员内容，没登录只能下到 5 分钟的试看片段，完整版要登录开了会员的芒果TV 账号"));
@@ -2074,7 +2097,8 @@ mod tests {
         let paths = Paths::portable(&dir.path().join("home"));
         paths.ensure().unwrap();
         let core = Core::open(Options { paths, sidecar_dir: None, restore: false }).await.unwrap();
-        core.patch_settings(&serde_json::json!({"ytdlpPath": fake.display().to_string(), "ffmpegPath": "/nonexistent/captae-test/ffmpeg", "proxyMode": "none", "ytdlpUseAria2": false})).unwrap();
+        // 严格画质关着时才有这条换客户端的路（开着时不换，见 youtube_403_strict_no_other_clients）
+        core.patch_settings(&serde_json::json!({"ytdlpPath": fake.display().to_string(), "ffmpegPath": "/nonexistent/captae-test/ffmpeg", "proxyMode": "none", "ytdlpUseAria2": false, "strictQuality": false})).unwrap();
         let j = core.add(AddRequest { url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".into(), output_dir: Some(out.clone()), ..Default::default() }).unwrap();
         let done = tokio::time::timeout(std::time::Duration::from_secs(30), core.wait(j.id)).await.expect("任务要在 30 秒内结束").unwrap();
         assert_eq!(done.state, JobState::Done, "{:?}", done.fail);
@@ -2088,6 +2112,70 @@ mod tests {
         assert!(lines[2].contains("-J") && lines[2].contains("player_client"));
         assert!(!lines[3].contains("-J") && lines[3].contains("player_client"));
         assert!(file.exists());
+    }
+
+    /// 严格画质开着（默认）：403 时不换低清客户端，直接报错，绝不降级
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn youtube_403_strict_no_other_clients() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = dir.path().join("calls.txt");
+        let out = dir.path().join("out");
+        let fake = dir.path().join("yt-dlp");
+        let info = r#"{"id":"jNQXAC9IVRw","title":"Me at the zoo","duration":19,"ext":"mp4","extractor_key":"Youtube","width":320,"height":240,"formats":[{"format_id":"18","url":"https://rr1.googlevideo.com/videoplayback","ext":"mp4","vcodec":"avc1","acodec":"mp4a","width":320,"height":240}]}"#;
+        crate::tools::testkit::write_script(
+            &fake,
+            &format!(
+                "#!/bin/sh\necho \"$*\" >> '{c}'\nfor a; do if [ \"$a\" = \"-J\" ]; then echo '{info}'; exit 0; fi; done\necho 'ERROR: unable to download video data: HTTP Error 403: Forbidden' >&2\nexit 1\n",
+                c = calls.display()
+            ),
+        );
+        let paths = Paths::portable(&dir.path().join("home"));
+        paths.ensure().unwrap();
+        let core = Core::open(Options { paths, sidecar_dir: None, restore: false }).await.unwrap();
+        core.patch_settings(&serde_json::json!({"ytdlpPath": fake.display().to_string(), "ffmpegPath": "/nonexistent/captae-test/ffmpeg", "proxyMode": "none", "ytdlpUseAria2": false, "strictQuality": true})).unwrap();
+        let j = core.add(AddRequest { url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".into(), output_dir: Some(out.clone()), ..Default::default() }).unwrap();
+        let done = tokio::time::timeout(std::time::Duration::from_secs(30), core.wait(j.id)).await.expect("任务要在 30 秒内结束").unwrap();
+        assert_eq!(done.state, JobState::Failed, "{:?}", done.fail);
+        let calls = std::fs::read_to_string(&calls).unwrap();
+        assert!(!calls.contains("player_client"), "严格画质时不许换客户端：{calls}");
+        // 读取 → 下载（403）就停，不再有第二次读取
+        assert_eq!(calls.lines().count(), 2, "{calls}");
+    }
+
+    /// 自动重试不限次数：网络类一直排下一次，永久错误不排，限流封顶 60 分钟
+    #[test]
+    fn auto_retry_unlimited_for_network() {
+        let mk = || {
+            let mut j = Job { id: 1, title: "t".into(), src: String::new(), url: "https://example.invalid/v".into(), plat: None, eng: Engine::YtDlp, fmt: String::new(), dur: String::new(), thumb: None, audio: false, size: 0.0, got: 0.0, speed: 0.0, state: JobState::Run, phase: Phase::Dl, pri: 0, boost: false, err: None, fail: None, choose: false, entries: vec![], playlist: None, retry_at: None, auto_retries: 0, probe_args: vec![], needs_login: false, live: false, rec: None, when: None, untitled: false, probe_at: None, from: None, done_at: None, log: vec![], segs: vec![], tries: vec![], vars: vec![], v_idx: 0, pick_until: None, merge: 0.0, path: None, asset_id: None, tmp: None, locked_format: None, locked_quality: None, req: AddRequest::default(), meta: None };
+            j.state = JobState::Run;
+            j
+        };
+        let net = || crate::errors::Failure::new(crate::errors::ErrorCode::Network, "网络断了", "connection reset");
+        // 连着失败 10 次（切 10 次节点）：每次都排了下一次，间隔封顶 5 分钟
+        let mut j = mk();
+        for n in 0..10u32 {
+            j.auto_retries = n;
+            let before = now_ms();
+            fail_job(&mut j, net());
+            let at = j.retry_at.expect("网络类失败要排自动重试");
+            assert!(at > before && at <= before + 300_000 + 1000, "第 {n} 次间隔要封顶 5 分钟：{}", at - before);
+            j.state = JobState::Run;
+        }
+        // 永久错误：不排
+        let mut j = mk();
+        fail_job(&mut j, crate::errors::Failure::new(crate::errors::ErrorCode::NeedLogin, "要登录", "sign in"));
+        assert_eq!(j.retry_at, None);
+        let mut j = mk();
+        fail_job(&mut j, crate::errors::Failure::new(crate::errors::ErrorCode::Unavailable, "没有你要的清晰度", "format not available"));
+        assert_eq!(j.retry_at, None);
+        // 限流：不限次数，间隔封顶 60 分钟
+        let mut j = mk();
+        j.auto_retries = 100;
+        let before = now_ms();
+        fail_job(&mut j, crate::errors::Failure::new(crate::errors::ErrorCode::RateLimited, "太频繁", "429"));
+        let at = j.retry_at.expect("限流要排自动重试");
+        assert!(at > before && at <= before + 60 * 60_000 + 1000, "限流间隔要封顶 60 分钟：{}", at - before);
     }
 
     /// 点「重新打开」装更新：正在下载、排队的停下来做记号，新版打开后按记号接着下。

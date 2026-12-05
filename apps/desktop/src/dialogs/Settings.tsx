@@ -16,7 +16,7 @@ import { bare, dayLabel, etaText, home, whenLabel } from "@/lib/format";
 import { notify } from "@/lib/notify";
 import { blockedText, checkUpdate, downloadUpdate, openRelease, requestRestart } from "@/lib/appUpdate";
 import { effectiveLang, getSystemLang, loadDeps, onEvent, setSettings, useApp } from "@/lib/store";
-import type { EngineReport, EngineStatus, LoginSite, ProxyStatus, Settings } from "@/lib/types";
+import type { EngineReport, EngineStatus, LoginSite, ProxyStatus, Settings, SidecarOne, SidecarStatus } from "@/lib/types";
 import { installWhisper, modelInfo, useWhisper, WHISPER_MODELS } from "@/lib/whisper";
 import { Collapse, Icon, ProgressBar, SiteIcon } from "@/parts";
 import { restartOnboarding } from "@/dialogs/Onboarding";
@@ -97,6 +97,15 @@ function Body({ s, open }: { s: Settings; open: boolean }) {
             ]}
           />
         </Row>
+        <div className="cp-set-sw">
+          <Switch
+            placement="end"
+            label={t("严格画质")}
+            description={t("只下你选的清晰度：拿不到就报错，绝不偷偷换成低清晰度。默认开")}
+            checked={s.strictQuality ?? true}
+            onChange={(e) => setSettings({ strictQuality: e.target.checked })}
+          />
+        </div>
         <SaveDir s={s} />
       </div>
 
@@ -551,15 +560,63 @@ function shortVersion(v?: string | null): string {
   return m ? m[0] : (v ?? "");
 }
 
+/** deno / ffmpeg 的一行：版本号 + 检查更新（sidecar_update.rs）。aria2 官方多年没出新版，不做更新 */
+function SidecarRow({ name, which, one, fallbackVersion, note, onDone }: { name: string; which: "deno" | "ffmpeg"; one?: SidecarOne; fallbackVersion?: string; note?: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const version = one?.version ?? fallbackVersion;
+  const custom = one?.source === "custom";
+  const sub = !version
+    ? t("正在检查…")
+    : custom
+      ? t("用的是你在设置里指定的 {name}，不会自动更新", { name })
+      : one?.checking
+        ? t("正在检查更新…")
+        : one?.latest && one.latest !== version
+          ? t("有新版{version}", { version: one.latest })
+          : one?.lastError
+            ? t("上次没检查成：{error}", { error: one.lastError })
+            : one?.lastCheck
+              ? t("已经是最新的 · 上次检查：{when}", { when: whenLabel(one.lastCheck) })
+              : note;
+  const check = () => {
+    setBusy(true);
+    invoke<EngineReport>("sidecar_update", { which })
+      .then((r) => {
+        if (r.result === "updated") notify(r.message, t("之后的下载都用新版本"));
+        else if (r.result === "latest") notify(t("已经是最新的"), `${name} ${r.current ?? version ?? ""}`);
+        else notify(r.result === "skipped" ? t("这次没有检查") : t("没有更新"), r.message);
+      })
+      .catch((e) => notify(t("没有检查成"), errText(e)))
+      .finally(() => {
+        setBusy(false);
+        onDone();
+      });
+  };
+  return (
+    <Row title={`${name}${version ? ` ${version}` : ""}`} sub={sub}>
+      {one?.supported !== false && !custom && (
+        <Button variant="secondary" size="sm" className="cp-pill" loading={busy || !!one?.checking} onClick={check}>
+          {t("检查更新")}
+        </Button>
+      )}
+    </Row>
+  );
+}
+
 function Engines({ s, open }: { s: Settings; open: boolean }) {
   const deps = useApp((st) => st.deps);
   // undefined：还没查；null：后端还没有这个命令（第一阶段做完以前）
   const [eng, setEng] = useState<EngineStatus | null | undefined>(undefined);
+  const [side, setSide] = useState<SidecarStatus | undefined>(undefined);
   const [checking, setChecking] = useState(false);
-  const loadEng = () =>
+  const loadEng = () => {
     invoke<EngineStatus>("engine_status")
       .then(setEng)
       .catch(() => setEng(null));
+    invoke<SidecarStatus>("sidecar_status")
+      .then(setSide)
+      .catch(() => setSide(undefined));
+  };
   useEffect(() => {
     if (open) loadEng();
   }, [open]);
@@ -599,7 +656,13 @@ function Engines({ s, open }: { s: Settings; open: boolean }) {
   // JS 运行时：yt-dlp 读 YouTube 要用（安装包自带 deno；设置里指定的、系统里的 node / bun 也行）
   const js = deps?.find((d) => d.key === "deno");
   const jsKind = eng?.jsRuntime?.kind ?? "deno";
-  const others = (deps ?? []).filter((d) => d.key !== "ytdlp" && d.key !== "whisper" && d.key !== "deno");
+  const ff = deps?.find((d) => d.key === "ffmpeg");
+  // 剩下的只显示版本号：aria2 官方多年没出新版、也没有官方校验值，不做一键更新
+  const others = (deps ?? []).filter((d) => d.key !== "ytdlp" && d.key !== "whisper" && d.key !== "deno" && d.key !== "ffmpeg");
+  const reloadSide = () => {
+    loadEng();
+    loadDeps();
+  };
   return (
     <>
       <Row title={`yt-dlp${version ? ` ${version}` : ""}`} sub={sub}>
@@ -618,14 +681,21 @@ function Engines({ s, open }: { s: Settings; open: boolean }) {
           onChange={(e) => setSettings({ autoUpdate: e.target.checked })}
         />
       </div>
-      {(js || others.length > 0) && (
-        <div className="cp-engines">
-          {js && (
+      {jsKind === "deno" ? (
+        <SidecarRow name="deno" which="deno" one={side?.deno} fallbackVersion={js?.ok ? shortVersion(js.version) : undefined} note={t("读取 YouTube 用")} onDone={reloadSide} />
+      ) : (
+        js && (
+          <div className="cp-engines">
             <span data-bad={!js.ok || undefined}>
               {jsKind} {js.ok ? shortVersion(js.version) : t("没找到")}
               <small>{js.ok ? t("读取 YouTube 用") : t("YouTube 可能读不了")}</small>
             </span>
-          )}
+          </div>
+        )
+      )}
+      <SidecarRow name="ffmpeg" which="ffmpeg" one={side?.ffmpeg} fallbackVersion={ff?.ok ? shortVersion(ff.version) : undefined} onDone={reloadSide} />
+      {others.length > 0 && (
+        <div className="cp-engines">
           {others.map((d) => (
             <span key={d.key} data-bad={!d.ok || undefined}>
               {DEP_NAME[d.key] ?? d.key} {d.ok ? shortVersion(d.version) : t("没找到")}

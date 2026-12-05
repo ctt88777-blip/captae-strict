@@ -157,8 +157,9 @@ pub fn args(dir: &Path, name: &str, threads: u32, headers: &BTreeMap<String, Str
         "--download-result=hide".into(),
         "--show-console-readout=true".into(),
         "--enable-color=false".into(),
-        "--max-tries=5".into(),
-        "--retry-wait=2".into(),
+        // 0 = 不限次数：网络断了、节点换了就一直重试（aria2 默认 5 次，切几次节点就用完了）
+        "--max-tries=0".into(),
+        "--retry-wait=5".into(),
         "--file-allocation=none".into(),
         // 不发 aria2 自己的 Want-Digest 头（浏览器和 curl 都不发，Wikimedia 限流时去掉它下成过一次，后来交替测一直被限流，没测出确定的差别），
         // 也不跟 metalink 去下别的东西

@@ -1192,7 +1192,7 @@ impl Host {
                         let mut headers = headers;
                         let mut cookies = cookies;
                         cookies.extend(crate::login::take_cookie_header(&mut headers, url));
-                        Ok(serde_json::to_value(crate::probe::probe_ext(&tools, &http, url, &headers, cookies, ua, crate::login::auth_dir(paths)).await?)?)
+                        Ok(serde_json::to_value(crate::probe::probe_ext(&tools, &http, url, &headers, cookies, ua, crate::login::auth_dir(paths), s.strict_quality).await?)?)
                     }
                 }
             }

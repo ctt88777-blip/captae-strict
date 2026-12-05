@@ -168,7 +168,7 @@ async fn probe_inner(core: Core, platform: Platform, url: String) -> Result<Mobi
     let http = core.http();
     let headers = Default::default();
     if platform != Platform::IosStore || d.kind != Kind::Page {
-        let p = captae_core::probe::probe(&tools, &http, &url, &headers).await.map_err(|e| fail(e, &url))?;
+        let p = captae_core::probe::probe(&tools, &http, &url, &headers, core.settings().strict_quality).await.map_err(|e| fail(e, &url))?;
         return Ok(p.into());
     }
     // 上架版读网页：认得的 yt-dlp 网站直接说「在电脑上下」，别的找网页里直接写着的媒体地址
@@ -182,7 +182,7 @@ async fn probe_inner(core: Core, platform: Platform, url: String) -> Result<Mobi
     };
     let mut h = std::collections::BTreeMap::new();
     h.insert("Referer".to_string(), url.clone());
-    let p = captae_core::probe::probe(&tools, &http, &first, &h).await.map_err(|e| fail(e, &first))?;
+    let p = captae_core::probe::probe(&tools, &http, &first, &h, core.settings().strict_quality).await.map_err(|e| fail(e, &first))?;
     let mut p: MobileProbe = p.into();
     if found.title.is_some() {
         p.title = found.title;
