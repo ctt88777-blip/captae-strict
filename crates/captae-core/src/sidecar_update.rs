@@ -124,6 +124,8 @@ async fn version_of(exe: &Path, which: Which) -> Option<String> {
         Which::Deno => "--version",
         Which::Ffmpeg => "-version",
     });
+    // 不经过 Toolbox::command 起的程序也要带 CREATE_NO_WINDOW，不然 Windows 上每查一次版本就闪一个控制台窗
+    crate::tools::no_window(&mut c);
     let r = run_full(c, Duration::from_secs(15)).await.ok()?;
     r.ok.then(|| parse_exe_version(which, &String::from_utf8_lossy(&r.stdout))).flatten()
 }
