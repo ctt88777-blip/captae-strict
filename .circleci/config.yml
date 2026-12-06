@@ -15,14 +15,20 @@ jobs:
           no_output_timeout: 60m
           command: |
             $ErrorActionPreference = 'Stop'
-            # Rust（MSVC 工具链，脚本要求 1.93 以上）。镜像可能自带 GNU 版 Rust，必须显式切默认工具链
+            # Rust（MSVC 工具链，脚本要求 1.93 以上）。镜像自带 GNU 版 Rust：必须显式装 MSVC 工具链并切默认，
+            # 且硬校验 host（PowerShell 5.1 里外部程序失败不抛错，之前就是这样静默失败的）
             Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
             .\rustup-init.exe -y --default-toolchain stable-x86_64-pc-windows-msvc --profile minimal
             $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+            rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+            if ($LASTEXITCODE -ne 0) { Write-Host 'rustup toolchain install 失败'; exit 1 }
             rustup default stable-x86_64-pc-windows-msvc
-            rustup target add x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { Write-Host 'rustup default 失败'; exit 1 }
+            rustup show
             rustc --version
-            rustc -vV | Select-String '^host:'
+            $hostLine = (rustc -vV | Select-String '^host:').Line
+            Write-Host $hostLine
+            if ($hostLine -notmatch 'x86_64-pc-windows-msvc') { Write-Host "工具链仍不是 MSVC：$hostLine"; exit 1 }
             # Node 22（镜像自带版本不够时用 chocolatey 装 LTS）
             $nodeVer = ''
             try { $nodeVer = (node --version) } catch {}
