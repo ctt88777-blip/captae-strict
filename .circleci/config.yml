@@ -15,11 +15,14 @@ jobs:
           no_output_timeout: 60m
           command: |
             $ErrorActionPreference = 'Stop'
-            # Rust（MSVC 工具链，脚本要求 1.93 以上）
+            # Rust（MSVC 工具链，脚本要求 1.93 以上）。镜像可能自带 GNU 版 Rust，必须显式切默认工具链
             Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
             .\rustup-init.exe -y --default-toolchain stable-x86_64-pc-windows-msvc --profile minimal
             $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+            rustup default stable-x86_64-pc-windows-msvc
+            rustup target add x86_64-pc-windows-msvc
             rustc --version
+            rustc -vV | Select-String '^host:'
             # Node 22（镜像自带版本不够时用 chocolatey 装 LTS）
             $nodeVer = ''
             try { $nodeVer = (node --version) } catch {}
